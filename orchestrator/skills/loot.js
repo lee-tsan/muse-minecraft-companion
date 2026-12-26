@@ -32,6 +32,7 @@ const nothingHere = e => e instanceof ActionError && /^(NO_TARGET|NAV_|TIMEOUT)/
 /** From protocol 8 on the body can fight without leaving its place, tells who is angry, and finds a warped forest. */
 const holds = c => (c.ctx.bridge?.protocol ?? 1) >= 8
 const FOREST = '扭曲森林'
+const NAMED = /^(?!.*(緋紅|紅色|crimson)).*(扭曲|森林|終界使者|小黑|warped)/i
 const SPOTS = 8 // places where she puts up a cover before she gives up
 const LOOK = 12
 const HOLD_SEC = 60
@@ -186,6 +187,7 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
       try {
         await takeDown(c)
         await goBack(c)
+        if (e.err.evidence) e.err.evidence.back = true
       } catch (e2) {
         if (!(e2 instanceof ActionError)) throw e2
       }
@@ -262,20 +264,26 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
     return COVER_BLOCKS.find(id => (s?.inv?.[id] ?? 0) >= COVER_NEEDS)
   }
 
+  /**
+   * Looking for the forest from far away does not work: without a way there the body gives up. From a place that the
+   * player marked, or where she found it before, it is only a few steps.
+   */
   async function toForest(c) {
-    const known = c.memory.findWaypoint?.(FOREST)
+    const known = Object.entries(c.memory.world?.waypoints ?? {}).filter(([name, w]) => w.dim === 'the_nether' && NAMED.test(name))
+      .sort(([, x], [, y]) => (y.at ?? 0) - (x.at ?? 0))[0]?.[1]
+    const lost = e => {
+      if (!(e instanceof ActionError) || !/^(NO_TARGET|NAV_|STALLED|TIMEOUT)/.test(e.err.code)) throw e
+      throw new ActionError(fail('NO_FOREST', { why: e.err.code, known: !!known }).err, e)
+    }
     const here = await c.state()
-    if (here?.dim !== 'the_nether') await travel(c, { dim: 'the_nether', ...(known && { pos: known.pos, range: 8 }) })
-    else if (known) await travel(c, { pos: known.pos, range: 8 })
-    if (known) return
-    c.tell(`到地獄了，我找一下${FOREST}`)
-    const { evidence } = await c.act('explore', { find: 'warped_forest' }, { budget: undefined }).catch(e => {
-      throw e.err?.code === 'NO_TARGET' ? new ActionError(fail('NOT_FOUND', { ...e.err.evidence, label: FOREST }).err, e) : e
-    })
+    if (here?.dim !== 'the_nether') await travel(c, { dim: 'the_nether' })
+    if (known) await travel(c, { pos: known.pos, range: 8 }).catch(lost)
+    else c.tell(`到地獄了，我找一下${FOREST}`)
+    const { evidence } = await c.act('explore', { find: 'warped_forest' }, { budget: undefined }).catch(lost)
     const pos = evidence?.pos?.map(Math.floor)
     if (!pos) return
-    await travel(c, { pos, range: 4 })
-    c.memory.setWaypoint?.(FOREST, pos, 'the_nether')
+    await travel(c, { pos, range: 4 }).catch(lost)
+    if (!known) c.memory.setWaypoint?.(FOREST, pos, 'the_nether')
   }
 
   /** Returns where to stand, or null when there is no even ground here. */

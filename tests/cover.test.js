@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { COVER_NEEDS, coverSpot } from '../orchestrator/cover.js'
-import { ActionError } from '../orchestrator/errors.js'
+import { ActionError, explain } from '../orchestrator/errors.js'
 import { runSkill } from '../orchestrator/skills/index.js'
 
 const key = p => p.join()
@@ -44,14 +44,14 @@ function hunter({ dim = 'overworld', stopAt = null, forest = true } = {}) {
   const refuse = code => { throw new ActionError({ code, action: 'ask_player', evidence: {} }) }
   w.c = {
     progress: {}, ctx: { bridge: { protocol: 8, look: async path => (path.startsWith('/entities') ? { ok: true, entities: [] } : l.look(path)) }, check() {} }, pickUpMs: 1,
-    memory: { findWaypoint: n => w.waypoints[n] && { name: n, ...w.waypoints[n] }, setWaypoint: (n, pos, d) => { w.waypoints[n] = { pos, dim: d } } },
+    memory: { world: { waypoints: w.waypoints }, setWaypoint: (n, pos, d) => { w.waypoints[n] = { pos, dim: d } } },
     saveProgress() {}, tell: s => w.said.push(s), budget: () => undefined,
     state: async () => ({ pos: w.pos, dim: w.dim, hp: w.hp, food: 20, inv: { ...w.inv } }),
     async act(cmd, a) {
       if (cmd === 'goto') {
         if (a.dim) { w.trips.push(a.dim); w.dim = a.dim }
         if (a.pos) w.pos = a.pos
-      } else if (cmd === 'explore' && !forest) refuse('NO_TARGET')
+      } else if (cmd === 'explore' && !forest) refuse(w.explored = 'NAV_STUCK')
       else if (cmd === 'explore') return { evidence: { pos: [100, 64, 100] } }
       else if (cmd === 'place_block') {
         if (stopAt === l.put.size) { stopAt = null; refuse('CANCELLED') }
@@ -96,5 +96,21 @@ test('too few of them: she moves on, and takes the roof down everywhere', async 
 test('no warped forest found: she comes back and says so', async () => {
   const w = hunter({ forest: false })
   const e = await hunt(w, 3).then(() => null, x => x)
-  assert.deepEqual([e.err.code, w.dim, w.pos], ['NOT_FOUND', 'overworld', [0, 64, 0]])
+  assert.deepEqual([e.err.code, w.dim, w.pos], ['NO_FOREST', 'overworld', [0, 64, 0]])
+  assert.match(explain(e.err), /找不到能走到扭曲森林的路.*已經回來了.*記住這裡是扭曲森林/)
+})
+
+test('a place the player marked near the forest: she walks there first and looks from there', async () => {
+  const w = hunter()
+  w.waypoints.家 = { pos: [5, 64, 5], dim: 'overworld', at: 9 }
+  w.waypoints.緋紅森林 = { pos: [9, 64, 9], dim: 'the_nether', at: 5 }
+  w.waypoints.藍色森林 = { pos: [70, 64, 70], dim: 'the_nether', at: 1 }
+  const seen = []
+  const act = w.c.act
+  w.c.act = async (cmd, a, o) => {
+    if (cmd === 'explore') seen.push(w.pos)
+    return act(cmd, a, o)
+  }
+  assert.equal((await hunt(w, 2)).gained, 2)
+  assert.deepEqual([seen, Object.keys(w.waypoints)], [[[70, 64, 70]], ['家', '緋紅森林', '藍色森林']])
 })
