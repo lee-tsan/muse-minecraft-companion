@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { COVER_NEEDS, coverSpot } from '../orchestrator/cover.js'
-import { ActionError, explain } from '../orchestrator/errors.js'
+import { ActionError, Interrupted, explain } from '../orchestrator/errors.js'
 import { reportCall, runSkill } from '../orchestrator/skills/index.js'
 
 const key = p => p.join()
@@ -136,7 +136,8 @@ test('only ground she can walk to, away from lava: not the roof of a tunnel, not
   const spot = coverSpot(view(shore), [0, 64, 0])
   assert.ok(spot.center[0] < 0, key(spot.center))
   assert.notDeepEqual(coverSpot(view(land()), [0, 64, 0], { not: [[0, 64, 0]] }).center, [0, 64, 0])
-  assert.ok(coverSpot(view(land()), [0, 64, 0], { to: [20, 64, 0] }).center[0] > 15)
+  const { center: safe } = coverSpot(view(land()), [0, 64, 0], { away: [[0, 64, 5], [-20, 64, 0]] })
+  assert.ok(Math.hypot(safe[0], safe[2] - 5) >= 16 && Math.hypot(safe[0] + 20, safe[2]) >= 16, key(safe))
 })
 
 test('no place for a roof: she builds no bridge, uses no stone and comes back', async () => {
@@ -167,4 +168,49 @@ test('stones that cannot be taken back are told, not forgotten', async () => {
   const ev = await hunt(w, 2)
   assert.equal(ev.left.length, w.l.put.size)
   assert.match(reportCall({ cmd: 'hunt_item' }, ev), /有 11 塊搭頂的石頭沒拆掉/)
+})
+
+for (const at of ['place_block', 'attack']) test(`stopped during ${at}: she goes on with the same roof, takes nothing of it away and fetches no stones`, async () => {
+  const w = hunter()
+  const act = w.c.act, log = []
+  let n = 0
+  w.c.act = async (cmd, a, o) => {
+    if (cmd === at && ++n === (at === 'attack' ? 2 : 7)) throw new Interrupted('stop')
+    log.push(cmd)
+    return act(cmd, a, o)
+  }
+  await assert.rejects(hunt(w, 3), Interrupted)
+  const { center } = w.c.progress.spot, before = w.l.put.size
+  assert.ok(before >= 6)
+  w.inv.cobblestone = Math.min(w.inv.cobblestone, 9)
+  log.length = 0
+  const stones = w.inv.cobblestone + before
+  assert.equal((await hunt(w, 3)).gained, 3)
+  const first = log.indexOf('attack')
+  assert.ok(!log.includes('gather') && !log.includes('explore'), log.join())
+  assert.ok(log.slice(0, first).filter(x => x === 'dig_block').length <= 1) // only the one she stood on
+  assert.ok(center)
+  assert.deepEqual([w.l.put.size, w.inv.cobblestone], [0, stones])
+})
+
+test('stuck at the portal: a few steps away, then again', async () => {
+  const w = hunter()
+  w.c.stuckMs = 20
+  const act = w.c.act, away = []
+  let hangs = 2
+  w.c.act = async (cmd, a, o) => {
+    if (cmd === 'goto' && a.dim === 'overworld' && hangs-- > 0) {
+      const s = await w.c.state()
+      assert.equal(o.stopWhen(s), null)
+      await new Promise(resolve => setTimeout(resolve, 30))
+      const why = o.stopWhen({ ...s, pos: [s.pos[0], s.pos[1] + 0.4, s.pos[2]] }) // hopping on the spot
+      assert.equal(why, 'stuck')
+      away.push(s.pos)
+      throw new ActionError({ code: 'PULLED_BACK', action: 'ask_player', evidence: { why } })
+    }
+    return act(cmd, a, o)
+  }
+  assert.equal((await hunt(w, 1)).gained, 1)
+  assert.equal(w.dim, 'overworld')
+  assert.notDeepEqual(away[0], away[1])
 })

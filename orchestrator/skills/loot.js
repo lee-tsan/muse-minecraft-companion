@@ -3,7 +3,7 @@
 import { ActionError, fail } from '../errors.js'
 import { countOf } from '../items.js'
 import { dist } from '../memory.js'
-import { COVER_BLOCKS, COVER_NEEDS, coverSpot, reachFrom } from '../cover.js'
+import { CLEAR, COVER_BLOCKS, COVER_NEEDS, coverSpot, reachFrom } from '../cover.js'
 import { DROPS } from '../loot.js'
 
 const RING = 56
@@ -34,6 +34,7 @@ const holds = c => (c.ctx.bridge?.protocol ?? 1) >= 8
 const FOREST = '扭曲森林'
 const NAMED = /^(?!.*(緋紅|紅色|crimson)).*(扭曲|森林|終界使者|小黑|warped)/i
 const SPOTS = 8 // places where she puts up a cover before she gives up
+const STUCK_MS = 25000
 const LOOK = 28
 const BELOW = 4
 const HOLD_SEC = 30
@@ -196,10 +197,30 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
     }
   }
 
+  /** Through a portal. She can get stuck against its frame when she comes from the side: then a few steps away and again. */
+  async function cross(c, a) {
+    for (let tries = 0; ; tries++) {
+      let still = null
+      const stuck = ({ pos, dim }) => {
+        if (!still || still.dim !== dim || Math.hypot(pos[0] - still.pos[0], pos[2] - still.pos[2]) > 1.5) still = { pos, dim, at: Date.now() }
+        return Date.now() - still.at > (c.stuckMs ?? STUCK_MS) ? 'stuck' : null
+      }
+      try {
+        return await c.act('goto', a, { budget: undefined, stopWhen: stuck })
+      } catch (e) {
+        if (!(e instanceof ActionError) || e.err.code !== 'PULLED_BACK' || tries >= 3) throw e
+        const { at, blocks } = await around(c)
+        const steps = (reachFrom(blocks, at) ?? []).filter(p => dist(p, at) >= 3 && dist(p, at) <= 7)
+        const pos = steps[Math.floor(steps.length * (tries + 0.5) / 4)]
+        if (pos) await c.act('goto', { pos, range: 0 }, { timeoutSec: 20 }).catch(e2 => { if (!nothingHere(e2)) throw e2 })
+      }
+    }
+  }
+
   async function goBack(c) {
     const { start, dim } = c.progress
     const s = await c.state()
-    if (start && s?.pos && (s.dim !== dim || dist(s.pos, start) > 4)) await travel(c, { pos: start, range: 4, ...(dim && { dim }) })
+    if (start && s?.pos && (s.dim !== dim || dist(s.pos, start) > 4)) await (dim && s.dim !== dim ? cross : travel)(c, { pos: start, range: 4, ...(dim && { dim }) })
   }
 
   async function underRoof(c, { item, target, count, nether }) {
@@ -218,7 +239,10 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
       return !!r?.ok && r.entities.some(e => e.type === target && e.angry)
     }
 
-    if (await got() < count) {
+    // After a stop she goes on under the roof that is there: its stones are not in her bag, and out in the open she would die
+    const there = p.spot && p.spot.dim === s?.dim
+    if (!there) p.spot = null
+    if (!there && await got() < count) {
       // Without one she could not take the roof down again
       if (!Object.keys(s?.inv ?? {}).some(id => /_pickaxe$/.test(id) && s.inv[id] > 0)) await obtain(c, { item: 'stone_pickaxe', count: 1 })
       if (!blockOf(await c.state())) await obtain(c, { item: 'cobblestone', count: COVER_NEEDS })
@@ -229,8 +253,8 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
       const center = await putUp(c, target)
       if (center) {
         p.stood = true
-        await rest(c, { item, got })
         await c.act('goto', { pos: center, range: 0 })
+        await rest(c, { item, got })
         for (;;) {
           try {
             await c.act('attack', { target, count: 1, weapon: 'melee', hold: true, waitSec: HOLD_SEC }, { timeoutSec: FIGHT_SEC, brave: true })
@@ -241,8 +265,8 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
             // While she holds her place the body leaves the drops where they fall
             await c.act('pickup', { pos: center, range: 6 }).catch(e => { if (!nothingHere(e)) throw e })
             if (await got() >= count || p.killed >= MAX_KILLS) break
-            await rest(c, { item, got })
             await c.act('goto', { pos: center, range: 0 })
+            await rest(c, { item, got })
           } catch (e) {
             if (!nothingHere(e)) throw e
             break
@@ -288,22 +312,23 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
     if (!known) c.memory.setWaypoint?.(FOREST, pos, 'the_nether')
   }
 
-  /** The ground around her, and the nearest of them if she can see any. */
+  /** The ground around her, and where the ones she sees are, the nearest first. */
   async function around(c, target) {
     const at = (await c.state()).pos.map(Math.floor)
     const r = await c.ctx.bridge.look(`/blocks?from=${at.map((v, i) => v - (i === 1 ? BELOW : LOOK))}&to=${at.map((v, i) => v + (i === 1 ? BELOW : LOOK))}&states=1`)
     if (!r?.ok) throw fail('BODY_OFFLINE')
     const seen = await c.ctx.bridge.look('/entities?range=64')
-    const [near] = (seen?.ok ? seen.entities : []).filter(e => e.type === target && e.pos).sort((a, b) => a.dist - b.dist)
-    return { at, blocks: r, near: near?.pos }
+    const mobs = (seen?.ok ? seen.entities : []).filter(e => e.type === target && e.pos).sort((a, b) => a.dist - b.dist).map(e => e.pos)
+    return { at, blocks: r, mobs }
   }
 
   /** Where she has not been yet, only over ground she can walk on: in the Nether a bridge leads out over lava. False when there is nothing left. */
   async function moveOn(c, target) {
-    const { at, blocks, near } = await around(c, target)
+    const { at, blocks, mobs } = await around(c, target)
+    const [near] = mobs
     const been = c.progress.been
     const room = p => Math.min(...been.map(q => dist(p, q)), dist(p, at))
-    const far = (reachFrom(blocks, at) ?? []).filter(p => room(p) >= FURTHER)
+    const far = (reachFrom(blocks, at) ?? []).filter(p => room(p) >= FURTHER && !mobs.some(q => dist(p, q) < CLEAR))
     if (!far.length) return false
     const [pos] = near ? far.sort((a, b) => dist(a, near) - dist(b, near)) : far.sort((a, b) => room(b) - room(a))
     try {
@@ -317,46 +342,67 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
   /** Returns where to stand, or null when there is no even ground here. */
   async function putUp(c, target) {
     const p = c.progress
-    await takeDown(c) // one from before a stop
-    let item = blockOf(await c.state())
-    if (!item) { // used up on the way
-      item = (await c.state())?.dim === 'the_nether' ? 'netherrack' : 'cobblestone'
-      if (item === 'netherrack') await c.act('gather', { blocks: [item], item, count: COVER_NEEDS })
-      else await obtain(c, { item, count: COVER_NEEDS })
+    if (p.spot) { // from before a stop: finished, or gone on with
+      if (await build(c, p.spot)) return p.spot.center
+      await takeDown(c)
     }
-    const { at, blocks, near } = await around(c, target)
+    if (!blockOf(await c.state())) { // used up on the way
+      if ((await c.state())?.dim === 'the_nether') await c.act('gather', { blocks: ['netherrack'], item: 'netherrack', count: COVER_NEEDS })
+      else await obtain(c, { item: 'cobblestone', count: COVER_NEEDS })
+    }
+    const { at, blocks, mobs } = await around(c, target)
     p.been = [...(p.been ?? []), at]
-    const spot = coverSpot(blocks, at, { to: near ?? at, not: p.bad ?? [] })
+    const spot = coverSpot(blocks, at, { not: p.bad ?? [], away: mobs })
     if (!spot) return null
+    p.spot = { ...spot, dim: (await c.state())?.dim }
+    c.saveProgress()
+    if (await build(c, p.spot)) return spot.center
+    p.bad = [...(p.bad ?? []), spot.center]
+    await takeDown(c)
+    return null
+  }
+
+  async function standing(c, pos) {
+    const r = await c.ctx.bridge.look(`/blocks?from=${pos}&to=${pos}&states=1`)
+    return COVER_BLOCKS.includes(r?.palette?.[r.data?.[0] ?? 0]?.match(/^[^[]+/)?.[0])
+  }
+
+  /** Puts up what is missing of it. False when that does not work here. */
+  async function build(c, { center, post, roof, beside }) {
+    const p = c.progress
+    const todo = []
+    for (const pos of [...post, ...roof]) if (!await standing(c, pos)) todo.push(pos)
+    const step = todo.some(pos => dist(pos, roof[0]) === 0)
+    const { inv = {} } = (await c.state()) ?? {}
+    const item = COVER_BLOCKS.filter(id => inv[id] >= todo.length + (step ? 1 : 0)).sort((a, b) => inv[b] - inv[a])[0]
+    if (todo.length && !item) return false
+    const put = async pos => {
+      if (!p.placed.some(q => dist(q, pos) === 0)) p.placed.push(pos) // first, so that a stop in between does not leave it standing
+      c.saveProgress()
+      if (!await standing(c, pos)) await c.act('place_block', { item, pos })
+    }
     try {
-      const put = async pos => {
-        p.placed.push(pos) // first, so that a stop in between does not leave it standing
-        c.saveProgress()
-        await c.act('place_block', { item, pos })
+      for (const pos of todo.filter(q => post.some(x => dist(x, q) === 0))) await put(pos)
+      if (step) {
+        await put(center)
+        await c.act('goto', { pos: [center[0], center[1] + 1, center[2]], range: 0 })
+        await put(roof[0])
+        await c.act('goto', { pos: beside, range: 0 })
       }
-      const { center, post, roof, beside } = spot
-      for (const pos of [...post, center]) await put(pos)
-      await c.act('goto', { pos: [center[0], center[1] + 1, center[2]], range: 0 })
-      await put(roof[0])
-      await c.act('goto', { pos: beside, range: 0 })
-      for (const pos of roof.slice(1)) await put(pos)
-      if (!await takeBack(c, center)) throw fail('BLOCKED')
+      for (const pos of todo.filter(q => roof.slice(1).some(x => dist(x, q) === 0))) await put(pos)
+      if (!await takeBack(c, center)) return false
       p.placed = p.placed.filter(q => dist(q, center) > 0)
       c.saveProgress()
+      return true
     } catch (e) {
       if (!(e instanceof ActionError)) throw e
-      p.bad = [...(p.bad ?? []), spot.center]
-      await takeDown(c)
-      return null
+      return false
     }
-    return spot.center
   }
 
   /** Digs up one block she put there. False when it is still standing. */
   async function takeBack(c, pos) {
-    const r = await c.ctx.bridge.look(`/blocks?from=${pos}&to=${pos}&states=1`)
-    const there = r?.palette?.[r.data?.[0] ?? 0]?.match(/^[^[]+/)?.[0]
-    if (!COVER_BLOCKS.includes(there)) return true
+    if (!await standing(c, pos)) return true
     try {
       const { evidence } = await c.act('dig_block', { pos })
       await pickUp(c, evidence?.onGround)
@@ -376,5 +422,7 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
       p.placed.pop()
       c.saveProgress()
     }
+    p.spot = null
+    c.saveProgress()
   }
 }

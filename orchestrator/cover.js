@@ -10,6 +10,7 @@ const AROUND = [-1, 0, 1].flatMap(x => [-1, 0, 1].map(z => [x, z]))
 const OPEN = 2 // blocks beyond the roof that should be ground they can stand on
 const ENOUGH = 28 // of the 40 spots around it
 const LAVA = 4 // blocks to keep away from it: a blow can push her out
+export const CLEAR = 16 // blocks from any of them while she builds: until the roof is up they can get at her
 const APART = 12 // from places that did not work
 
 /** All spots she can walk to from there without digging or bridging. Null when she is not standing on anything. */
@@ -23,10 +24,10 @@ export function reachFrom(blocks, at) {
  * The nearest place for one: { center, post, roof, beside }, in the order in which each block has another one to hold on
  * to. The first block of the roof goes on top of the post, which she only sees from a block higher: standing on one in
  * the middle. The rest can be done from the ground, the one over the middle last. beside: where to step down to.
- * blocks: the answer of /blocks. at: where she stands; only what she can walk to from there counts. to: what it should be
- * near, not: places to keep away from. Null when there is no even ground without lava around.
+ * blocks: the answer of /blocks. at: where she stands; only what she can walk to from there counts. not: places that did not
+ * work. away: where endermen stand. Null when there is no even ground without lava around.
  */
-export function coverSpot(blocks, at, { to = at, not = [] } = {}) {
+export function coverSpot(blocks, at, { not = [], away = [] } = {}) {
   const { name, up, stand, floor, cells } = roomOf(blocks)
   const reach = reachFrom(blocks, at)
   if (!reach) return null
@@ -40,7 +41,8 @@ export function coverSpot(blocks, at, { to = at, not = [] } = {}) {
     return n
   }
   const best = reach.filter(p => !not.some(q => dist(p, q) < APART))
-    .sort((a, b) => dist(a, to) - dist(b, to))
+    .filter(p => !away.some(q => dist(p, q) < CLEAR))
+    .sort((a, b) => dist(a, at) - dist(b, at))
     .find(p => AROUND.every(([x, z]) => {
       const q = [p[0] + x, p[1], p[2] + z]
       return [q, up(q), up(q, 2)].every(b => AIR.test(name(b))) && floor(up(q, -1))
