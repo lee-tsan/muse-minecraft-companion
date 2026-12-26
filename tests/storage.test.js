@@ -354,7 +354,22 @@ test('expanding: only inside the marked room, and building outward waits for a y
   assert.deepEqual([memory.depot.min[0], memory.depot.max[0], memory.depot.pos[0], memory.depot.also], [92, 123, 100, [[115, 64, 100]]])
 })
 
-test('where things are: every kind is told, those in one chest together', () => {
-  assert.equal(reportCall({ cmd: 'sort_store' }, { chests: 2, moved: 9, places: { 礦物: [[1, 64, 1]], 食物: [[3, 64, 1], [1, 64, 1]], 木材: [[3, 64, 1]] } }),
-    '倉庫整理好了，2 個箱子之間搬了 9 個東西。礦物在 1, 64, 1；食物、木材在 3, 64, 1')
+test('where things are: every kind is told with all its chests, those in one chest together', () => {
+  assert.equal(reportCall({ cmd: 'sort_store' }, { chests: 6, moved: 9, places: { 礦物: [[1, 64, 1]], 食物: [[3, 64, 1], [1, 64, 1]], 木材: [[1, 64, 1]], 裝飾: [[5, 64, 1], [6, 64, 1], [7, 64, 1], [8, 64, 1]] } }),
+    '倉庫整理好了，6 個箱子之間搬了 9 個東西。礦物、木材在 1, 64, 1；食物在 3, 64, 1 和 1, 64, 1；裝飾在 5, 64, 1 和 6, 64, 1 和 7, 64, 1 等 4 箱')
+})
+
+test('she names only chests where the thing really is, and says nothing about what she left behind', async t => {
+  const { body, heard, chest, mark } = await setup(t)
+  mark()
+  body.world.inv = { iron_sword: 1 }
+  chest([2, 64, 0], { iron_sword: 1, dirt: 30 * 64 - 6 * 64, coal: 5 })
+  for (const x of [98, 100, 102]) chest([x, 64, 95], {})
+  body.chat('Player1', '多慧，把這些箱子搬到倉庫')
+  await heard(/^你說的是/)
+  body.chat('Player1', '好')
+  const said = await heard(/^搬好了/)
+  assert.match(said, /鐵劍我沒動/)
+  assert.doesNotMatch(said, /工具裝備/)
+  assert.match(said, /礦物在/)
 })

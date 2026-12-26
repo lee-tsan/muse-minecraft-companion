@@ -2,7 +2,7 @@
 // writes down in c.progress.carry what in it belongs to the store room, so that her own things stay with her.
 import { ActionError, Interrupted, fail } from '../errors.js'
 import { dist } from '../memory.js'
-import { assign, chestsIn, fitsLook, inStore, kindLabel, slotsOf, spotsFor, stackOf } from '../storage.js'
+import { assign, chestsIn, fitsLook, inStore, kindLabel, kindOf, slotsOf, spotsFor, stackOf } from '../storage.js'
 
 const BAG = 36
 const FAR = 24
@@ -149,7 +149,12 @@ export function storageSkills({ useChest, walk, obtain, place }) {
   function result(c, chests, plan, more) {
     const left = { ...c.progress.carry }
     const places = {}
-    plan.kinds.forEach((kinds, i) => kinds.forEach(k => (places[kindLabel(k)] ??= []).push(plan.chests[i].pos)))
+    // What really lies there, not what was planned: something may have stayed behind, or gone where there was room
+    const amount = {}
+    for (const x of plan.chests) for (const [id, n] of Object.entries(x.items)) {
+      if (n > 0 && !isBox(id)) (amount[kindOf(id)] ??= new Map()).set(x, (amount[kindOf(id)].get(x) ?? 0) + n)
+    }
+    for (const [k, by] of Object.entries(amount)) places[kindLabel(k)] = [...by].sort((a, b) => b[1] - a[1]).map(([x]) => x.pos)
     return {
       chests: chests.length, places, moved: c.progress.moved ?? 0,
       skipped: chests.filter(x => x.out).map(x => `${at(x.pos)} ${x.out}`),
