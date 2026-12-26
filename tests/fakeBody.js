@@ -484,6 +484,7 @@ const WORK = {
   place_block(w, a) {
     if (!w.inv[a.item]) return missing(a.item, 1)
     add(w.inv, a.item, -1)
+    ;(w.placed ??= []).push(a)
     return { evidence: { block: a.item, pos: a.pos } }
   },
   take(w, a, n) {

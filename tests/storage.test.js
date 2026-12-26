@@ -61,7 +61,7 @@ test('the store room in words', () => {
   for (const s of ['把這些箱子的物品移動到倉庫分類好', '把這些箱子裡的東西都搬到倉庫', '這幾個箱子的東西放到倉庫', '把旁邊的箱子搬去倉庫整理好']) assert.deepEqual(matchRule(s), { rule: 'store_move', one: false }, s)
   assert.deepEqual(matchRule('把這個箱子的東西搬到倉庫'), { rule: 'store_move', one: true })
   // Not about these
-  for (const s of ['倉庫還有多少鐵', '去倉庫拿 10 個火把', '這裡是哪裡', '把箱子放在倉庫旁邊', '去把倉庫擴建一下，箱子不夠', '把這些東西放到倉庫']) assert.doesNotMatch(String(matchRule(s, { waypoints: ['倉庫'] })?.rule), /^store_/, s)
+  for (const s of ['倉庫還有多少鐵', '去倉庫拿 10 個火把', '這裡是哪裡', '把箱子放在倉庫旁邊', '把這些東西放到倉庫']) assert.doesNotMatch(String(matchRule(s, { waypoints: ['倉庫'] })?.rule), /^store_/, s)
   assert.deepEqual(matchRule('把這些箱子整理好'), { rule: 'sort' })
 })
 
@@ -283,4 +283,38 @@ test('a chest that cannot be opened is left out, and one she cannot go on with i
   body.chat('Player1', '多慧，整理倉庫')
   await heard(/有 1 個箱子打不開或走不到/)
   assert.deepEqual(body.world.inv, {})
+})
+
+test('expanding: only inside the marked room, and building outward waits for a yes', async t => {
+  const { body, memory, heard, mark } = await setup(t)
+  body.chat('Player1', '多慧，擴建倉庫')
+  await heard(/倉庫/)
+  assert.equal(body.world.placed, undefined)
+  mark()
+  body.world.pos = [100, 64, 100]
+  body.world.inv = { chest: 3 }
+  const put = () => (body.world.placed ?? [])
+  const wall = p => p[0] === 92 || p[0] === 108 || p[2] === 92 || p[2] === 108
+  body.world.blocks = p => {
+    const c = put().find(x => x.pos.join() === p.join())
+    return c ? `chest[facing=${c.state.facing},type=single]` : p[1] < 64 || wall(p) ? 'stone' : 'air'
+  }
+  body.chat('Player1', '多慧，倉庫再放兩個箱子')
+  await heard(/倉庫多了 2 個箱子/)
+  assert.equal(put().length, 2)
+  assert.equal(body.world.inv.chest, 1)
+  body.chat('Player1', '多慧，往外擴建倉庫')
+  await heard(/加蓋一間.*可以嗎/)
+  body.chat('Player1', '不要')
+  await heard(/不加蓋/)
+  body.chat('Player1', '多慧，往外擴建倉庫')
+  await until(() => body.said.filter(s => /可以嗎/.test(s)).length === 2)
+  assert.ok(!body.said.some(s => /規劃/.test(s)))
+  body.chat('Player1', '好')
+  await heard(/規劃/) // handed to the planner, which is not there in this test
+  body.world.players.Player1 = [115, 64, 100]
+  body.world.blocks = p => (p[1] < 64 ? 'grass_block' : 'air')
+  body.chat('Player1', '多慧，這裡也是倉庫')
+  await until(() => memory.depot.also)
+  assert.deepEqual([memory.depot.min[0], memory.depot.max[0], memory.depot.pos[0], memory.depot.also], [92, 123, 100, [[115, 64, 100]]])
 })

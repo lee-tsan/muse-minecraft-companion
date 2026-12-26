@@ -1,6 +1,6 @@
 // The store room: which part of the world it is, what the player says about it, which chests stand in it, and which
 // kind of thing goes into which chest. Nothing here touches the body; that is skills/storage.js.
-import { FOODS } from './items.js'
+import { FOODS, findCount } from './items.js'
 import { dist } from './memory.js'
 
 export const NEAR = 8 // "these chests": this close to the player
@@ -13,6 +13,15 @@ const AS = '(?:就)?(?:標記|設定|設|當|標|記|變|算)?(?:是|成|為|作
 const MARK = [
   new RegExp(`^${ASK}(?:記住|記得|記一下|記下來)?(?:把)?${HERE}${AS}(?:我們的|我的)?倉庫(?:(\\d{1,2})格)?(?:了|喔|哦|吧)?$`),
   new RegExp(`^${ASK}標記${HERE}${AS}?倉庫(?:(\\d{1,2})格)?$`),
+]
+const ALSO = new RegExp(`^${ASK}(?:把)?${HERE}也(?:要)?${AS}(?:我們的|我的)?倉庫(?:的一部分)?(?:了|喔|哦|吧)?$`)
+const STORE = '(?:我們的|我的|這個)?倉庫'
+const N = '(?:\\d{1,2}|[一二兩三四五六七八九十]+)'
+const BIGGER = new RegExp(`^${ASK}(?:把)?${STORE}(?:再)?(?:往外|向外|往外面)(?:擴建|擴大|加蓋|蓋大)(?:一下|一點|一間)?$|^${ASK}(?:往外|向外|往外面)(?:擴建|擴大|加蓋|蓋大)(?:一下)?${STORE}(?:一下)?$|^${ASK}(?:把)?${STORE}(?:再)?(?:蓋大|加蓋)(?:一下|一點|一間)?$`)
+const EXPAND = [
+  new RegExp(`^${ASK}(?:把)?${STORE}(?:再)?(?:擴建|擴充|擴大)(?:一下|一點)?(?:[,，、]?(?:因為)?(?:箱子|空間|位置)(?:都)?(?:不夠|不太夠|滿)(?:了|放|用)*)?$`),
+  new RegExp(`^${ASK}(?:擴建|擴充|擴大)(?:一下)?${STORE}(?:一下)?(?:[,，、]?(?:因為)?(?:箱子|空間|位置)(?:都)?(?:不夠|不太夠|滿)(?:了|放|用)*)?$`),
+  new RegExp(`^${ASK}(?:在)?${STORE}(?:裡面|裡)?(?:再)?(?:多)?(?:加|放|擺|增加|做)(?:多)?(?:(${N})個|一些|幾個|點)?(?:大)?箱子$`),
 ]
 const FORGET = new RegExp(`^${ASK}(?:取消|刪掉|忘記|忘掉)(?:這個|這裡的)?倉庫(?:的)?(?:標記|範圍|位置)?$|^${HERE}(?:已經)?不是倉庫(?:了)?$`)
 const TIDY = '(?:整理|分類|歸類|收拾)'
@@ -28,6 +37,10 @@ const MOVE = new RegExp(`^${ASK}(?:把)?(這些|這幾個|那些|那幾個|附�
 export function storageOrder(flat) {
   const mark = MARK.map(re => flat.match(re)).find(Boolean)
   if (mark) return { rule: 'store_mark', size: Number(mark[1] ?? 0) || null }
+  if (ALSO.test(flat)) return { rule: 'store_mark', size: null, more: true }
+  if (BIGGER.test(flat)) return { rule: 'store_bigger' }
+  const expand = EXPAND.map(re => flat.match(re)).find(Boolean)
+  if (expand) return { rule: 'store_expand', count: expand[1] ? findCount(`${expand[1]}個`) : null }
   if (FORGET.test(flat)) return { rule: 'store_forget' }
   if (SORT.some(re => re.test(flat))) return { rule: 'store_sort' }
   const move = flat.match(MOVE)
@@ -70,6 +83,119 @@ export function storeBox(at, size, building) {
   const [min, max] = building ?? []
   const room = min && inside(at.map(Math.floor), { min, max }) && max[0] - min[0] >= 3 && max[2] - min[2] >= 3 && max[1] - min[1] >= 2
   return !size && room ? { min, max } : boxAround(at, size ? Math.min(size, 16) : ROOM.side, ROOM.down, ROOM.up)
+}
+
+const MOST_BLOCKS = 32768
+export const fitsLook = ({ min, max }) => max.reduce((n, v, i) => n * (v - min[i] + 1), 1) <= MOST_BLOCKS
+/** Both boxes in one. Null when that is more than the body can look at in one go. */
+export function bothBoxes(a, b) {
+  const min = a.min.map((v, i) => Math.min(v, b.min[i])), max = a.max.map((v, i) => Math.max(v, b.max[i]))
+  return fitsLook({ min, max }) ? { min, max } : null
+}
+
+// ---- where another chest can stand ----
+const AIR = /^(cave_|void_)?air$/
+const THIN = /_carpet$|^(moss_carpet|rail|powered_rail|detector_rail|activator_rail|light)$|torch$|_(button|pressure_plate|sign|banner)$/ // she walks through
+const NO_FLOOR = /^(water|lava|unloaded|farmland|dirt_path|composter|hopper|cauldron|anvil|ladder|scaffolding|campfire|soul_campfire|magma_block|cactus|lectern|bell|chain|lantern|soul_lantern|barrel|short_grass|tall_grass|fern|large_fern|vine|snow|ender_chest|beacon|grindstone|stonecutter|brewing_stand|enchanting_table|end_rod)$|(chest|table|furnace|smoker|slab|stairs|fence|fence_gate|wall|door|trapdoor|bed|leaves|pane|bars|_box|sapling|seeds|flower_pot|anvil|_head|_skull|candle|tulip|bush|crop|stem)$/
+/** What needs the space in front of it, or leads somewhere */
+const KEEP_CLEAR = /door$|_gate$|ladder$|_bed$|stairs$|^(crafting_table|scaffolding|lever|bell|lectern|loom|grindstone|stonecutter)$|furnace$|smoker$|anvil$|_table$|_button$|_pressure_plate$|rail$/
+const NO_BACK = /door$|_gate$|pane$|glass$|bars$|_bed$|sign$|torch$|ladder$/
+const SIDES = [['north', 0, -1], ['south', 0, 1], ['west', -1, 0], ['east', 1, 0]]
+const OPPOSITE = { north: 'south', south: 'north', east: 'west', west: 'east' }
+const TALL = 3
+
+/**
+ * Up to `count` places for new chests: [{ pos, facing }]. blocks: the answer of /blocks with states, a little more than
+ * the store room, so that floor and walls are in it. start: where the player stood when they marked the store room. A chest goes on the floor in front of a wall, next to one that faces the
+ * same way when there is one, and on top of other chests after that. Every spot that could be walked to before, and the
+ * front of every chest, must stay within reach.
+ */
+export function spotsFor(blocks, store, start, count) {
+  const [w, h, l] = blocks.size
+  const names = blocks.palette.map(p => p.match(/^[^[]+/)[0])
+  const facings = blocks.palette.map(p => p.match(/facing=(\w+)/)?.[1])
+  const added = new Map() // key -> facing
+  const index = ([x, y, z]) => {
+    const [i, j, k] = [x - blocks.from[0], y - blocks.from[1], z - blocks.from[2]]
+    return i < 0 || j < 0 || k < 0 || i >= w || j >= h || k >= l ? -1 : (j * l + k) * w + i
+  }
+  const name = p => (added.has(p.join()) ? 'chest' : index(p) < 0 ? 'unloaded' : names[blocks.data[index(p)]])
+  const chestFacing = p => added.get(p.join()) ?? (/^(trapped_)?chest$/.test(name(p)) ? facings[blocks.data[index(p)]] : undefined)
+  const up = ([x, y, z], n = 1) => [x, y + n, z]
+  const next = ([x, y, z], [, dx, dz]) => [x + dx, y, z + dz]
+  const free = p => AIR.test(name(p)) || THIN.test(name(p))
+  const floor = p => !free(p) && !NO_FLOOR.test(name(p))
+  const stand = p => free(p) && free(up(p)) && !free(up(p, -1)) && !/^(water|lava|unloaded)$/.test(name(up(p, -1)))
+
+  /** Every spot she can walk to. */
+  const walkable = from => {
+    const seen = new Set([from.join()]), todo = [from]
+    while (todo.length) {
+      const p = todo.pop()
+      for (const s of SIDES) for (const n of [0, 1, -1]) {
+        const q = up(next(p, s), n)
+        if (seen.has(q.join()) || !stand(q) || (n > 0 && !free(up(p, 2))) || (n < 0 && !free(up(q, 2)))) continue
+        seen.add(q.join())
+        todo.push(q)
+      }
+    }
+    return seen
+  }
+  const at = start.map(Math.floor)
+  const from = [at, up(at), up(at, -1), ...SIDES.map(s => next(at, s))].find(stand)
+  if (!from) return []
+  let reach = walkable(from)
+  const front = (p, facing) => next(p, SIDES.find(([d]) => d === facing))
+  /** Higher up in a stack, the player stands at the foot of it. */
+  const served = (p, facing, set) => Array.from({ length: TALL }, (_, n) => up(front(p, facing), -n)).some(q => set.has(q.join()))
+  const chests = []
+  blocks.data.forEach((n, i) => {
+    if (!/^(trapped_)?chest$/.test(names[n])) return
+    const p = [i % w, Math.floor(i / (w * l)), Math.floor(i / w) % l].map((v, j) => v + blocks.from[j])
+    if (facings[n] && served(p, facings[n], reach)) chests.push([p, facings[n]])
+  })
+
+  const spots = []
+  while (spots.length < count) {
+    const all = []
+    for (const key of reach) {
+      const p = key.split(',').map(Number)
+      if (key === from.join() || !inside(p, store) || !AIR.test(name(p)) || !AIR.test(name(up(p))) || !floor(up(p, -1))) continue
+      if (SIDES.some(s => KEEP_CLEAR.test(name(next(p, s))) || KEEP_CLEAR.test(name(up(next(p, s)))))) continue
+      for (const s of SIDES) {
+        const [facing] = s
+        const back = next(p, SIDES.find(([d]) => d === OPPOSITE[facing]))
+        if (!reach.has(next(p, s).join()) || free(back) || NO_BACK.test(name(back)) || /^(water|lava|unloaded)$/.test(name(back)) || chestFacing(back)) continue
+        const row = SIDES.filter(q => q !== s && q[0] !== OPPOSITE[facing] && chestFacing(next(p, q)) === facing).length
+        // The side of another chest's front would be shut in a corner
+        if (SIDES.some(q => { const f = chestFacing(next(p, q)); return f && front(next(p, q), f).join() === p.join() })) continue
+        all.push({ pos: p, facing, score: 10 + row * 5 })
+      }
+    }
+    for (const [p, facing] of [...chests, ...spots.map(s => [s.pos, s.facing])]) {
+      const q = up(p)
+      let foot = p
+      while (chestFacing(foot)) foot = up(foot, -1)
+      if (q[1] - foot[1] > TALL || !AIR.test(name(q)) || !AIR.test(name(up(q)))) continue
+      // The body does not click on a chest to put one down, so there has to be a wall behind it
+      if (!inside(q, store) || !floor(front(q, OPPOSITE[facing]))) continue
+      if (!AIR.test(name(front(q, facing))) || !served(q, facing, reach)) continue
+      all.push({ pos: q, facing, score: 1 })
+    }
+    all.sort((a, b) => b.score - a.score || dist(a.pos, at) - dist(b.pos, at))
+    const good = all.find(({ pos, facing }) => {
+      const key = pos.join()
+      added.set(key, facing)
+      const now = walkable(from)
+      const ok = [...reach].every(k => k === key || now.has(k)) && [...chests, ...spots.map(s => [s.pos, s.facing]), [pos, facing]].every(([p, f]) => served(p, f, now))
+      if (ok) reach = now
+      else added.delete(key)
+      return ok
+    })
+    if (!good) break
+    spots.push({ pos: good.pos, facing: good.facing })
+  }
+  return spots
 }
 
 // ---- what belongs together ----

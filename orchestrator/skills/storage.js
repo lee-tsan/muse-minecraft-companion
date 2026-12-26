@@ -2,19 +2,20 @@
 // writes down in c.progress.carry what in it belongs to the store room, so that her own things stay with her.
 import { ActionError, Interrupted, fail } from '../errors.js'
 import { dist } from '../memory.js'
-import { assign, chestsIn, inStore, kindLabel, slotsOf, stackOf } from '../storage.js'
+import { assign, chestsIn, fitsLook, inStore, kindLabel, slotsOf, spotsFor, stackOf } from '../storage.js'
 
 const BAG = 36
 const FAR = 24
 const MAX_ROUNDS = 300
+const NEW_CHESTS = 4
 /** What makes her leave one chest out and go on with the others */
 const LEAVE_OUT = ['CHEST_BLOCKED', 'NO_CHEST', 'NAV_NO_PATH', 'NAV_STUCK']
 const at = p => p.join(', ')
 const sum = bag => Object.values(bag).reduce((s, n) => s + n, 0)
 const isBox = id => /shulker_box$/.test(id) // what is inside cannot be seen
 
-/** useChest and walk come from skills/index.js */
-export function storageSkills({ useChest, walk }) {
+/** useChest, walk, obtain and place come from skills/index.js */
+export function storageSkills({ useChest, walk, obtain, place }) {
   /** One chest, opened as often as needed. Knows what is in it, and is left out once it cannot be used. */
   class Chest {
     items = null
@@ -204,6 +205,53 @@ export function storageSkills({ useChest, walk }) {
       const mine = await own(c)
       const stay = plan.chests.reduce((s, x) => s + (x.out ? 0 : wrong(x, mine).length), 0)
       return result(c, chests, plan, { ...(stay && { stay }), kept: [...new Set(plan.chests.flatMap(x => Object.keys(x.items).filter(id => !isBox(id) && !movable(id, mine))))] })
+    },
+
+    /** Puts more chests into the store room, only where there is room for them now. Nothing is dug, nothing is built. */
+    async expand_store(c, { count = NEW_CHESTS }) {
+      const store = await openStore(c)
+      const p = c.progress
+      p.placed ??= []
+      await goNear(c, store.pos)
+      const look = async n => {
+        const wide = { min: store.min.map(v => v - 1), max: store.max.map(v => v + 1) }
+        const { min, max } = fitsLook(wide) ? wide : store
+        const r = await c.ctx.bridge.look(`/blocks?from=${min}&to=${max}&states=1`)
+        if (!r?.ok) throw fail('BODY_OFFLINE')
+        // An annex has a door of its own: nothing leads there from the first room
+        const spots = []
+        for (const start of [store.pos, ...(store.also ?? [])]) spots.push(...spotsFor(r, store, start, n - spots.length))
+        return spots
+      }
+      // A chest that was put down just before an interruption is not in the list yet
+      const isThere = async ({ pos }) => /^chest/.test((await c.ctx.bridge.look(`/blocks?from=${pos}&to=${pos}&states=1`))?.palette?.[0] ?? '')
+      if (p.next && await isThere(p.next)) p.placed.push(p.next.pos)
+      p.next = null
+      c.saveProgress()
+      const left = () => count - p.placed.length
+      const room = left() > 0 ? await look(left()) : []
+      if (!room.length && !p.placed.length) throw fail('STORE_NO_ROOM')
+      if (room.length) {
+        await obtain(c, { item: 'chest', count: room.length })
+        await goNear(c, store.pos)
+      }
+      const bad = new Set()
+      for (const spot of room) {
+        p.next = spot
+        c.saveProgress()
+        try {
+          await place(c, { item: 'chest', ...spot })
+          p.placed.push(spot.pos)
+        } catch (e) {
+          if (!(e instanceof ActionError) || !/^(NAV_|BAD_ARGS|VERIFY_MISMATCH|BLOCKED|OUT_OF_REACH)/.test(e.err.code)) throw e
+          bad.add(at(spot.pos))
+        }
+        p.next = null
+        c.saveProgress()
+      }
+      if (!p.placed.length) throw fail('STORE_NO_ROOM', { skipped: [...bad] })
+      const all = await chestsIn(c.ctx.bridge, store)
+      return { placed: p.placed.length, count, at: p.placed, slots: all?.chests.reduce((s, x) => s + x.slots, 0) ?? null, ...(bad.size && { skipped: [...bad] }) }
     },
 
     /** Empties the chests in `from` into the store room. What does not fit goes back where it came from. */

@@ -17,7 +17,7 @@ import { LlmError } from './llmClient.js'
 import { PlanTask } from './planRunner.js'
 import { Secretary } from './secretary.js'
 import { buildingAround } from './building.js'
-import { NEAR, boxAround, chestsIn, inStore, storeBox } from './storage.js'
+import { NEAR, boxAround, bothBoxes, chestsIn, inStore, storeBox } from './storage.js'
 import { SkillContext, describeCall, reportCall, runSkill } from './skills/index.js'
 import { newId } from './tracer.js'
 
@@ -397,7 +397,7 @@ export class Brain {
       .catch(err => this.trace(traceId, 'bug', { where: 'think', error: err.stack }))
   }
 
-  async #onRule({ rule, text, name, nums, toMe, size, minutes, item, count, give, building, target, that, weapon, person, crop, dim, fly, ok, boat, dir, length, width, height, from, to, torch, outside, animal, pairs, sec, range, mine, here, find, again, radius, kind, option, theirs, autoPotion, autoTotem, one }, ctx) {
+  async #onRule({ rule, text, name, nums, toMe, size, more, minutes, item, count, give, building, target, that, weapon, person, crop, dim, fly, ok, boat, dir, length, width, height, from, to, torch, outside, animal, pairs, sec, range, mine, here, find, again, radius, kind, option, theirs, autoPotion, autoTotem, one }, ctx) {
     const { sender } = ctx
     const { arbiter } = this
     // "…，不要坐船" holds for every walk from now on
@@ -533,12 +533,17 @@ export class Brain {
         } else this.say('好，我去清', sender)
         return this.#doCalls([{ cmd: 'clear_area', args: box }], ctx)
       }
-      case 'store_mark': return this.#markStore(ctx, size)
+      case 'store_mark': return this.#markStore(ctx, size, more)
       case 'store_forget': {
         const had = this.memory.depot
         this.memory.setDepot(null)
         return this.say(had ? '好，倉庫的標記取消了' : '我本來就沒記倉庫在哪', sender)
       }
+      case 'store_expand':
+        if (!this.memory.depot) return this.say(explain({ code: 'NO_STORE' }), sender)
+        this.say(`好，我去看倉庫哪裡還放得下箱子${count ? `，要放 ${count} 個` : ''}`, sender)
+        return this.#doCalls([{ cmd: 'expand_store', args: count ? { count: Math.min(count, 24) } : {} }], ctx)
+      case 'store_bigger': return this.#offerAnnex(ctx)
       case 'store_move': return this.#offerMove(ctx, one)
       case 'store_sort':
         if (this.memory.depot) {
@@ -702,13 +707,33 @@ export class Brain {
   }
 
   /** "這裡是倉庫": the building around the player, or the room when none can be made out. */
-  async #markStore({ sender, speaker }, size) {
+  /** Building is planned like any other house, but never without a yes to building next to the store room. */
+  #offerAnnex(ctx) {
+    const { sender, traceId } = ctx
+    const store = this.memory.depot
+    if (!store) return this.say(explain({ code: 'NO_STORE' }), sender)
+    const { min, max } = store
+    this.#ask(sender, `我會在倉庫旁邊的空地加蓋一間放箱子的房間，原本的房子和別人的東西都不拆。可以嗎？`, {
+      yes: () => this.#requestPlan({
+        goalText: `在倉庫旁邊加蓋一間放箱子的小房間。倉庫範圍是 ${min.join(', ')} 到 ${max.join(', ')}${store.dim ? `（${store.dim}）` : ''}。只能蓋在範圍外面的空地，不能拆或改任何既有的建築和箱子，也不能蓋在保護區。要有自己的門、照明和至少 4 個箱子，先算好材料夠不夠`,
+        requester: sender, ack: '好，我先想一下蓋在哪、要多少材料。蓋好之後站進去說「這裡也是倉庫」，我就會一起用', traceId,
+      }),
+      no: () => this.say('好，不加蓋', sender),
+    })
+  }
+
+  async #markStore({ sender, speaker }, size, more) {
     if (!speaker?.pos) return this.#whereAreYou(sender)
     const at = speaker.pos.map(Math.floor)
-    const box = storeBox(at, size, size ? null : await buildingAround(this.bridge, at))
+    let box = storeBox(at, size, size ? null : await buildingAround(this.bridge, at))
     const dim = (await this.bridge.state())?.dim
-    this.memory.setDepot({ ...box, pos: at, dim })
-    this.memory.setWaypoint('倉庫', at, dim)
+    const old = more && this.memory.depot
+    if (old) {
+      box = (!old.dim || !dim || old.dim === dim) && bothBoxes(old, box)
+      if (!box) return this.say('這裡離原本的倉庫太遠了，我沒辦法當成同一個倉庫', sender)
+    }
+    this.memory.setDepot({ ...box, pos: old ? old.pos : at, dim, ...(old && { also: [...(old.also ?? []), at] }) })
+    if (!old) this.memory.setWaypoint('倉庫', at, dim)
     const found = await chestsIn(this.bridge, box)
     const { min, max } = box
     return this.say(`好，記住倉庫了，範圍是 ${min[0]}, ${min[2]} 到 ${max[0]}, ${max[2]}，裡面${found?.chests.length ? `有 ${found.chests.length} 個箱子` : '還沒看到箱子'}。範圍不對的話說「這裡是倉庫 8 格」`, sender)
