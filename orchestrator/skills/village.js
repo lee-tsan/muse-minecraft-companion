@@ -137,6 +137,21 @@ export function villageSkills({ obtain, shear, place, gift, talk, walk }) {
     return hearts
   }
 
+  /**
+   * Talks until the question can be asked. They say hello first now and then, and want an answer to that; anything else
+   * they bring up is left alone, because an answer can be a promise.
+   */
+  async function openMenu(c, v) {
+    let d = null
+    for (let i = 0; i < 6; i++) {
+      const has = id => d?.answers?.some(a => a.id === id)
+      if (has('stay')) return
+      const hello = d?.question === 'greet' && ['short', 'kind'].find(has)
+      d = (hello ? (await c.act('villager_answer', { answer: hello })).evidence : await talk(c, { villager: v.id }))?.dialogue
+    }
+    if (!d?.answers?.some(a => a.id === 'stay')) throw fail('ADVENTURER_BUSY', { name: v.name, question: d?.question ?? null })
+  }
+
   return {
     async add_beds(c, { count = 1 }) {
       return addBeds(c, count)
@@ -192,12 +207,11 @@ export function villageSkills({ obtain, shear, place, gift, talk, walk }) {
         if (!v) throw fail('ADVENTURER_LEFT', { name: p.name })
       }
       const hearts = await offerGifts(c, v, first)
-      let r = await talk(c, { villager: v.id })
-      if (!r?.dialogue?.answers?.some(a => a.id === 'stay')) throw fail('ADVENTURER_NO', { name: v.name })
+      await openMenu(c, v)
       note(c, v, { asked: Date.now() })
       p.asked = true
       c.saveProgress()
-      r = await c.act('villager_answer', { answer: 'stay' })
+      const r = await c.act('villager_answer', { answer: 'stay' })
       const question = r.evidence?.dialogue?.question ?? ''
       if (question === 'stay.no_space') {
         note(c, v, { asked: undefined }) // this one did not count as asking

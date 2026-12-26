@@ -49,6 +49,7 @@ const TABLE = {
   NO_VILLAGE: ['ask_player', false, '附近 32 格內沒有村子，帶我到村子裡再說一次'],
   NO_ADVENTURER: ['ask_player', false, e => (e?.asked?.length ? `${e.asked.join('、')}之前拒絕過我了，再問也不會答應` : '附近沒看到冒險者，旅館偶爾會有人來')],
   ADVENTURER_LEFT: ['ask_player', false, e => `${e?.name ?? '那位冒險者'}已經離開了`],
+  ADVENTURER_BUSY: ['ask_player', false, e => `我還沒問到${e?.name ?? '那位冒險者'}要不要留下來，對方一直在講別的。等一下再叫我去邀請`],
   ADVENTURER_NO: ['ask_player', false, e => `${e?.name ?? '冒險者'}說還是想去冒險，不留下來。同一個人我不能再問第二次，你可以自己去問問看`],
   NO_BED_ROOM: ['ask_player', false, e => `${e?.placed ? `擺了 ${e.placed} 張床，` : ''}村子的房子裡找不到地方再擺${e?.count ? ` ${e.count} 張` : ''}床了。要我蓋一間新房子的話跟我說`],
   BEDS_NOT_COUNTED: ['ask_player', false, '床擺好了，可是村子還沒算進去。等一下再叫我邀請一次'],

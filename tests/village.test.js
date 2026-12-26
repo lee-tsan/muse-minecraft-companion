@@ -68,7 +68,7 @@ test('beds go against a wall, never in front of the door, the table or a chest',
 })
 
 /** One adventurer in a village with that house. */
-function world({ inv = {}, population = 4, maxPopulation = 5, answer = 'success', sheep = 9, hearts = 0, plan = HOME, rules = true } = {}) {
+function world({ inv = {}, population = 4, maxPopulation = 5, answer = 'success', sheep = 9, hearts = 0, plan = HOME, rules = true, first = [] } = {}) {
   const h = house(plan)
   const w = { inv: { ...inv }, pos: [4, 64, 2], said: [], log: [], h }
   const v = w.v = { id: 'a1', name: 'Ayla', profession: 'adventurer', personality: 'odd', age: 'adult', hearts, pos: [5, 64, 3] }
@@ -113,8 +113,14 @@ function world({ inv = {}, population = 4, maxPopulation = 5, answer = 'success'
           add(a.item, -a.count)
           v.hearts += 9
           return { evidence: { given: 1, villager: { ...v } } }
-        case 'villager_talk': return { evidence: { villager: { ...v }, dialogue: { question: 'main', answers: [{ id: 'chat' }, { id: 'stay' }] } } }
+        case 'villager_talk': if (first.length) return { evidence: { villager: { ...v }, dialogue: first[0] } }
+          return { evidence: { villager: { ...v }, dialogue: { question: 'main', answers: [{ id: 'chat' }, { id: 'stay' }] } } }
         case 'villager_answer':
+          if (first.length) {
+            assert.deepEqual([first[0].question, a.answer], ['greet', 'short'])
+            first.shift()
+            return { evidence: { villager: { ...v }, dialogue: first[0] ?? null } }
+          }
           assert.equal(a.answer, 'stay')
           w.heartsWhenAsked = v.hearts
           assert.ok(w.village.population < w.village.maxPopulation, 'asked without a free bed')
@@ -181,4 +187,20 @@ test('cut off right after the question she sees that it worked', async () => {
   assert.equal(await code(invite(w)), 'stopped')
   assert.equal((await invite(w)).name, 'Ayla')
   assert.equal(w.log.filter(x => x === 'villager_answer').length, 1)
+})
+
+const GREET = { question: 'greet', answers: [{ id: 'short' }, { id: 'kind' }, { id: 'shake_hand' }] }
+test('a hello is answered before the question', async () => {
+  for (const n of [1, 2]) {
+    const w = world({ first: Array(n).fill(GREET) })
+    assert.equal(await code(invite(w)), 'done')
+    assert.equal(w.v.profession, 'none')
+  }
+})
+
+test('never got to ask: she says so, answers nothing she does not know, and may ask again', async () => {
+  const w = world({ first: [{ question: 'marry_me', answers: [{ id: 'yes' }, { id: 'short' }] }] })
+  assert.equal(await code(invite(w)), 'ADVENTURER_BUSY')
+  assert.ok(!w.log.includes('villager_answer'))
+  assert.equal(w.memory.world.adventurers.a1.asked, undefined)
 })
