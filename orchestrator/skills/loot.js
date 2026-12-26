@@ -177,7 +177,29 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
   }
 
   /** Pearls the player's way: in the warped forest, from under a roof that endermen are too tall for. */
-  async function fromCover(c, { item, target, count, nether }) {
+  async function fromCover(c, a) {
+    try {
+      return await underRoof(c, a)
+    } catch (e) {
+      if (!(e instanceof ActionError) || e.err.action === 'retry') throw e
+      // Whatever went wrong, she does not stay in the Nether, and nothing she built does
+      try {
+        await takeDown(c)
+        await goBack(c)
+      } catch (e2) {
+        if (!(e2 instanceof ActionError)) throw e2
+      }
+      throw e
+    }
+  }
+
+  async function goBack(c) {
+    const { start, dim } = c.progress
+    const s = await c.state()
+    if (start && s?.pos && (s.dim !== dim || dist(s.pos, start) > 4)) await travel(c, { pos: start, range: 4, ...(dim && { dim }) })
+  }
+
+  async function underRoof(c, { item, target, count, nether }) {
     const p = c.progress
     const s = await c.state()
     p.had ??= countOf(s?.inv, item)
@@ -205,12 +227,13 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
         await c.act('goto', { pos: center, range: 0 })
         for (;;) {
           try {
-            const { evidence } = await c.act('attack', { target, count: 1, weapon: 'melee', hold: true, waitSec: HOLD_SEC }, { timeoutSec: FIGHT_SEC, brave: true })
+            await c.act('attack', { target, count: 1, weapon: 'melee', hold: true, waitSec: HOLD_SEC }, { timeoutSec: FIGHT_SEC, brave: true })
             p.killed++
             p.dry = 0
             c.saveProgress()
             if (await angry()) continue // out there it would have her
-            await pickUp(c, evidence?.onGround)
+            // While she holds her place the body leaves the drops where they fall
+            await c.act('pickup', { pos: center, range: 6 }).catch(e => { if (!nothingHere(e)) throw e })
             if (await got() >= count || p.killed >= MAX_KILLS) break
             await rest(c, { item, got })
             await c.act('goto', { pos: center, range: 0 })
@@ -230,7 +253,7 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
       await c.act('goto', { pos: [Math.round(at[0] + FURTHER * Math.cos(angle)), Math.floor(at[1]), Math.round(at[2] + FURTHER * Math.sin(angle))], range: 12 }).catch(e => { if (!nothingHere(e)) throw e })
     }
     await takeDown(c)
-    if (p.start) await travel(c, { pos: p.start, range: 4, ...(p.dim && { dim: p.dim }) })
+    await goBack(c)
     if (have < count) throw fail('HUNT_SHORT', { item, target, gained: have, count, killed: p.killed })
     return { item, target, gained: have, killed: p.killed }
   }
@@ -246,7 +269,9 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
     else if (known) await travel(c, { pos: known.pos, range: 8 })
     if (known) return
     c.tell(`到地獄了，我找一下${FOREST}`)
-    const { evidence } = await c.act('explore', { find: 'warped_forest' }, { budget: undefined })
+    const { evidence } = await c.act('explore', { find: 'warped_forest' }, { budget: undefined }).catch(e => {
+      throw e.err?.code === 'NO_TARGET' ? new ActionError(fail('NOT_FOUND', { ...e.err.evidence, label: FOREST }).err, e) : e
+    })
     const pos = evidence?.pos?.map(Math.floor)
     if (!pos) return
     await travel(c, { pos, range: 4 })

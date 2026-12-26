@@ -38,7 +38,7 @@ test('the roof: three by three, two high, and every block has one to hold on to'
   assert.equal(coverSpot(view(land({ solid: p => p[1] < 64 && (p[0] + p[2]) % 2 === 0 })), [0, 64, 0]), null)
 })
 
-function hunter({ dim = 'overworld', stopAt = null } = {}) {
+function hunter({ dim = 'overworld', stopAt = null, forest = true } = {}) {
   const l = land()
   const w = { l, pos: [0, 64, 0], dim, inv: { cobblestone: 20 }, fights: [], trips: [], waypoints: {}, mobs: 4, said: [], hp: 20 }
   const refuse = code => { throw new ActionError({ code, action: 'ask_player', evidence: {} }) }
@@ -51,7 +51,8 @@ function hunter({ dim = 'overworld', stopAt = null } = {}) {
       if (cmd === 'goto') {
         if (a.dim) { w.trips.push(a.dim); w.dim = a.dim }
         if (a.pos) w.pos = a.pos
-      } else if (cmd === 'explore') return { evidence: { pos: [100, 64, 100] } }
+      } else if (cmd === 'explore' && !forest) refuse('NO_TARGET')
+      else if (cmd === 'explore') return { evidence: { pos: [100, 64, 100] } }
       else if (cmd === 'place_block') {
         if (stopAt === l.put.size) { stopAt = null; refuse('CANCELLED') }
         l.put.set(key(a.pos), a.item)
@@ -64,8 +65,12 @@ function hunter({ dim = 'overworld', stopAt = null } = {}) {
         if (!w.mobs) refuse('NO_TARGET')
         w.mobs--
         w.fights.push(a)
-        w.inv.ender_pearl = (w.inv.ender_pearl ?? 0) + 1
-        return { evidence: { killed: 1, onGround: [] } }
+        w.ground = (w.ground ?? 0) + 1
+        return { evidence: { type: 'enderman', killed: 1, hits: 5, pos: w.pos, moved: 0 } } // as the body tells it
+      } else if (cmd === 'pickup') {
+        if (!w.ground) refuse('NO_TARGET')
+        w.inv.ender_pearl = (w.inv.ender_pearl ?? 0) + w.ground
+        w.ground = 0
       }
       return { evidence: {} }
     },
@@ -86,4 +91,10 @@ test('too few of them: she moves on, and takes the roof down everywhere', async 
   const w = hunter({ dim: 'the_nether', stopAt: 5 })
   const e = await hunt(w, 9).then(() => null, x => x)
   assert.deepEqual([e.err.code, e.err.evidence.gained, w.l.put.size, w.inv.cobblestone], ['HUNT_SHORT', 4, 0, 20])
+})
+
+test('no warped forest found: she comes back and says so', async () => {
+  const w = hunter({ forest: false })
+  const e = await hunt(w, 3).then(() => null, x => x)
+  assert.deepEqual([e.err.code, w.dim, w.pos], ['NOT_FOUND', 'overworld', [0, 64, 0]])
 })
