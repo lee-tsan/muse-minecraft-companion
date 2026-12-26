@@ -45,6 +45,7 @@ const ADVICE = /怎麼辦|(我|我們|接下來|現在).{0,6}(該|要|可以)(�
 // A greeting needs no model: said at once, and not the same one twice in a row
 const GREETINGS = ['嗨！', '嗨嗨，你來啦', '哈囉～', '你好呀', '嘿，今天要做什麼？', '來了來了，嗨！']
 const WELCOMES = ['不客氣', '小事啦', '不會，應該的', '嘿嘿，不客氣', '別客氣，有事再叫我']
+const WARNING = /死|危險|小心|還缺|爆炸|受傷/ // must stay as clear as it was written
 const MAX_FREE = 60 // longer lines are lists: they are read out as they are
 const THOUGHT_MS = 5 * 60000
 const LATER = /(等一下|待會|等等|忙完|做完|弄完|結束)(再|之後|以後|後)|之後再|順便再/
@@ -189,7 +190,7 @@ export class Brain {
    */
   sayFreely(text, to, heard = '') {
     if (!text) return
-    if (!this.voice || text.length > MAX_FREE || this.arbiter.inDanger) return this.say(text, to)
+    if (!this.voice || text.length > MAX_FREE || WARNING.test(text) || this.arbiter.inDanger) return this.say(text, to)
     const line = { text, to }
     this.#lines.push(line)
     this.voice.phrase({ line: text, heard }).catch(e => {

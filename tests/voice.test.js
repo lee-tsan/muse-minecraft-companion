@@ -248,3 +248,12 @@ test('advice is asked for as advice, orders stay orders', async t => {
   await wait(100)
   assert.ok(!asked.some(a => /問你的意見|前面說過的話/.test(a)))
 })
+
+test('a warning is said as it was written', async t => {
+  const { body, brain, heard, asked } = await setup(t, { speak: () => ({ say: '有點累了呢' }) })
+  brain.sayFreely('我受傷還沒好，再打會死，先停下來', 'Player1')
+  brain.sayFreely('還缺木棍 2 個', 'Player1')
+  await heard(/還缺木棍 2 個/)
+  assert.deepEqual(body.said, ['我受傷還沒好，再打會死，先停下來', '還缺木棍 2 個'])
+  assert.equal(asked.length, 0)
+})
