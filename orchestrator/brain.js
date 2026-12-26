@@ -39,6 +39,9 @@ const AROUND = /(附近|旁邊|周圍|四周|身邊)(現在)?(都|還)?(有|是)
 // Said about oneself, or asking for her opinion: nothing to do, only to talk about
 const FEELING = /^(我|今天|現在|真的|覺得|有點|好像)*(好|很|超|有點)(累|無聊|開心|高興|難過|煩|睏|想睡|可怕|孤單)(喔|哦|啊|了|耶|呀|唷|~|！|!|。)*$/
 const OPINION = /你(也)?(覺得|認為|喜歡|討厭|會不會覺得|最喜歡)/
+// A greeting needs no model: said at once, and not the same one twice in a row
+const GREETINGS = ['嗨！', '嗨嗨，你來啦', '哈囉～', '你好呀', '嘿，今天要做什麼？', '來了來了，嗨！']
+const WELCOMES = ['不客氣', '小事啦', '不會，應該的', '嘿嘿，不客氣', '別客氣，有事再叫我']
 const MAX_FREE = 60 // longer lines are lists: they are read out as they are
 const THOUGHT_MS = 5 * 60000
 const LATER = /(等一下|待會|等等|忙完|做完|弄完|結束)(再|之後|以後|後)|之後再|順便再/
@@ -89,6 +92,7 @@ export class Brain {
   #lastSorry = -Infinity
   #lines = [] // said soon, while the model looks for better words: { text, to, out }
   #deciding = 0
+  #lastPick = null
   /** What she thought at the last look around: { at, text } */
   thought = null
   #spokeUpAt = -Infinity
@@ -160,11 +164,13 @@ export class Brain {
   /** Everything the model may know when it talks: what is around her, what she did, what she remembers. */
   situation(about = '') {
     const now = this.now()
+    // A calm thought from before must not colour the talk when somebody is about to die
+    const calm = !this.awareness?.last?.players.some(p => p.hp != null && p.hp <= 6)
     return {
       now: this.awareness?.describe() ?? '', happened: this.awareness?.happened() ?? [],
       deeds: (this.journal?.recent(6) ?? []).map(e => this.journal.line(e)),
       facts: about ? this.memory.recall(about, this.awareness?.last?.state.pos, 3).map(e => e.text) : [],
-      chat: this.memory.chat, doing: this.arbiter.doing, thought: this.thought && now - this.thought.at < THOUGHT_MS ? this.thought.text : null,
+      chat: this.memory.chat, doing: this.arbiter.doing, thought: calm && this.thought && now - this.thought.at < THOUGHT_MS ? this.thought.text : null,
     }
   }
 
@@ -442,9 +448,10 @@ export class Brain {
     }
     if (this.awareness && AROUND.test(said)) {
       await this.lookAround()
-      const seen = this.awareness.describe()
-      if (seen) {
-        await this.say(seen, sender)
+      if (this.awareness.last) {
+        const at = this.awareness.last.state.pos
+        const chests = this.memory.chests(at).filter(c => at && Math.hypot(...c.pos.map((v, i) => v - at[i])) <= 16).length
+        await this.say(this.awareness.tell(sender, chests), sender)
         return done('around')
       }
     }
@@ -497,8 +504,8 @@ export class Brain {
     }
     switch (rule) {
       case 'called': return this.say('在，怎麼了？', sender)
-      case 'hello': return this.#chat(ctx, '嗨！', true)
-      case 'thanks': return this.#chat(ctx, '不客氣', true)
+      case 'hello': return this.say(this.#oneOf(GREETINGS), sender)
+      case 'thanks': return this.say(this.#oneOf(WELCOMES), sender)
       case 'bye':
         await this.say('掰掰，下次見！')
         return this.addressing.close(sender)
@@ -796,10 +803,17 @@ export class Brain {
     }
   }
 
+  /** Fixed first line without a voice, otherwise any but the last one used. */
+  #oneOf(lines) {
+    if (!this.voice) return lines[0]
+    const rest = lines.filter(l => l !== this.#lastPick)
+    return (this.#lastPick = rest[Math.floor(Math.random() * rest.length)])
+  }
+
   /** Small talk: a call of its own, that knows what is going on. `plain` is for when the model has nothing to say. */
-  async #chat({ sender, text }, plain, light = false) {
+  async #chat({ sender, text }, plain) {
     const { epoch } = this.arbiter
-    const out = await this.voice?.reply({ text, sender, light }).catch(e => this.trace(null, 'voice_error', { error: e.message }))
+    const out = await this.voice?.reply({ text, sender }).catch(e => this.trace(null, 'voice_error', { error: e.message }))
     if (epoch !== this.arbiter.epoch) return // told to stop in the meantime
     return this.say(out || plain, sender)
   }

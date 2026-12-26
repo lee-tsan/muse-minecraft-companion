@@ -7,6 +7,7 @@ const SYSTEM = `你是「多慧」，住在 Minecraft 裡的女生，是玩家�
 規則：
 - 一律用台灣的繁體中文
 - 只說資料裡有的事。資料沒寫的地方、東西和回憶，一律不要提，也不要說「上次」「我們之前」
+- 你看不到建築和衣服的樣子。問你好不好看，就說你看不清楚細節，請他介紹
 - 不知道就老實說不知道
 - 不要答應去做事，也不要說正在做資料裡沒寫的事
 - 不要用表情符號，不要重複最近說過的事，不要每句都用「好」開頭或用問句結尾
@@ -37,8 +38,10 @@ const SIMPLIFIED = /[这们说吗为过还对个时会么给让谁门东见钱�
 const NOT = /沒|不|無|缺|失敗|別/
 // Things that are only true when she knows about them: memories, and places
 const MEMORY = /上次|之前|剛剛|剛才|昨天|前天|那天|那次|曾經|記得|好久不見|一直以來|(我們|和你|跟你|陪你)一起|的時候/
-const PLACE = /村莊|村子|基地|山坡|山上|礦洞|礦坑|地底|地下|洞穴|海邊|河邊|湖邊|森林|沙漠|雪地|城堡|農場|花園|花田|草原|地獄|終界|遺跡|神殿|咖啡|電影|手機|學校|公司/g
-const PROMISE = /我(這就|馬上|現在|等等|待會)?(就)?(來|去)?(幫你|替你)?(去)?(挖|砍|採|拿|蓋|做一|找找|打獵|釣)/
+const PLACE = /村莊|村子|基地|山坡|山上|礦洞|礦坑|地底|地下|洞穴|海邊|河邊|湖邊|森林|沙漠|雪地|城堡|農場|花園|花田|草原|地獄|終界|遺跡|神殿|電影|手機|學校|公司/g
+const ADVICE = /可以|建議|不如|或者|如果|找個|比較(好|方便|安全)/ // a place in advice is no memory
+const LOOKS = /牆壁|牆面|屋頂|露台|陽台|窗戶|窗子|外觀|造型|配色|顏色|裝潢|擺設/g // she cannot see any of this
+const PROMISE = /我(這就|馬上|現在|等等|待會)?(就)?(來|去)?(幫你|替你)?(去)?(挖|砍|採|拿|蓋|做一|找找|打獵|釣)(?!了|過|到|完)/
 
 const clean = t => (typeof t === 'string' ? t.replace(/\s+/g, ' ').replace(/^[「"']+|[」"']+$/g, '').replace(/\p{Extended_Pictographic}/gu, '').trim() : '')
 
@@ -56,16 +59,29 @@ export function keepsFacts(line, out) {
 
 const pairs = t => new Set((t.match(/[\u4e00-\u9fff]+/g) ?? []).flatMap(r => [...r].slice(1).map((c, i) => r[i] + c)))
 
+const sentences = t => t.match(/[^。！？!?]+[。！？!?]*/g) ?? []
+
+/** Without a sentence that only repeats what the player said, and without one more question after the answer. */
+export function tidy(out, heard) {
+  const theirs = pairs(heard.replace(/^\s*(多慧|DH)/i, ''))
+  const list = sentences(out).filter(s => {
+    const own = [...pairs(s)]
+    return !(theirs.size >= 3 && own.length <= theirs.size + 3 && own.filter(p => theirs.has(p)).length >= theirs.size * 0.7)
+  })
+  if (list.length > 1 && /[？?]\s*$/.test(list.at(-1))) list.pop()
+  return list.join('').trim()
+}
+
 /** Keeps the sentences up to the first one with a memory, a place or a number that is not in what she knows. */
 export function grounded(out, known) {
   const [seen, nums] = [pairs(known), numbers(known)]
   const ok = s => {
-    if ((s.match(PLACE) ?? []).some(p => !known.includes(p)) || numbers(s).some(n => !nums.includes(n))) return false
+    if ((s.match(LOOKS) ?? []).some(p => !known.includes(p)) || (!ADVICE.test(s) && (s.match(PLACE) ?? []).some(p => !known.includes(p))) || numbers(s).some(n => !nums.includes(n))) return false
     if (!MEMORY.test(s)) return true
     return [...pairs(s.replace(new RegExp(MEMORY, 'g'), '，'))].filter(p => seen.has(p)).length >= 2
   }
   const kept = []
-  for (const s of out.match(/[^。！？!?]+[。！？!?]*/g) ?? []) {
+  for (const s of sentences(out)) {
     if (!ok(s)) break
     kept.push(s)
   }
@@ -104,15 +120,14 @@ export class Voice {
     return kept || null
   }
 
-  /** Small talk. Returns null when the model has nothing usable. `light`: a greeting or thanks, no need for the news. */
-  async reply({ text, sender, light = false }) {
+  /** Small talk. Returns null when the model has nothing usable. */
+  async reply({ text, sender }) {
     const c = this.context(text)
     // Told about the cows every time, she talks about the cows every time
-    if (light) Object.assign(c, { now: '', deeds: [], happened: [], thought: null })
-    else if (!/附近|旁邊|周圍|看到|動物|這裡/.test(text)) c.now = c.now.split('。').filter(s => !s.startsWith('附近的動物')).join('。')
+    if (!/附近|旁邊|周圍|看到|動物|這裡/.test(text)) c.now = c.now.split('。').filter(s => !s.startsWith('附近的動物')).join('。')
     const { say } = await this.#ask('reply', `${sender} 對你說：「${text.slice(0, 200)}」
-回他${light ? '一句，15 字以內' : '一到兩句，40 字以內'}。先回應他說的話：他問你的看法就給看法和理由，他說心情就關心他。${light ? '' : '資料跟他說的無關就不要提。'}`, { context: c, temperature: 0.6 })
-    return this.#checked('reply', say, this.#known(c, text))
+回他一到兩句，40 字以內。先回應他說的話：他問你的看法就給看法和理由，他說心情就關心他，不要重複他的話。資料跟他說的無關就不要提。`, { context: c, temperature: 0.6 })
+    return this.#checked('reply', tidy(clean(say), text), this.#known(c, text))
   }
 
   /** A question the books have no entry for, answered from what she knows and did. `deeds` are the diary lines about it. */

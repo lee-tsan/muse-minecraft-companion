@@ -112,6 +112,22 @@ export class Awareness {
     ].filter(Boolean).join('。')
   }
 
+  /** The same for a player who asks, as a person would say it. */
+  tell(sender, chests = 0) {
+    const { state: s, players, monsters, others, daytime } = this.last
+    const group = o => Object.entries(o).slice(0, 5).map(([k, n]) => `${n} 隻${label(k)}`).join('、')
+    const people = players.filter(p => p.name !== sender).slice(0, 5).map(p => p.name).join('、')
+    const things = [group(others), chests ? `${chests} 個箱子` : ''].filter(Boolean).join('，還有 ')
+    const dark = plain(s.dim) === 'overworld' && (daytime != null ? daytime >= DUSK[0] && daytime < 23000 : s.day === false)
+    return [
+      Object.keys(monsters).length ? `小心，附近有 ${group(monsters)}` : '',
+      people && `${people} 也在旁邊`,
+      things && `我看到 ${things}`,
+      !Object.keys(monsters).length ? (things || people ? '沒看到怪物' : '這附近沒什麼特別的，也沒看到怪物') : '',
+      dark ? '天色暗了，別走太遠' : '',
+    ].filter(Boolean).join('，')
+  }
+
   /** What happened lately: "3 分鐘前 天黑了" */
   happened(n = 6) {
     return this.events.filter(e => this.now() - e.at < FRESH_MS).slice(-n).map(e => `${ago(this.now() - e.at)}${e.text}`)
