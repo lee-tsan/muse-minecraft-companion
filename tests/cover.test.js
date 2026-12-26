@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { COVER_NEEDS, coverSpot } from '../orchestrator/cover.js'
 import { ActionError, explain } from '../orchestrator/errors.js'
-import { runSkill } from '../orchestrator/skills/index.js'
+import { reportCall, runSkill } from '../orchestrator/skills/index.js'
 
 const key = p => p.join()
 /** ground at y 63 with a pit and a wall; what is put there lies in `put` */
@@ -25,8 +25,10 @@ const view = l => l.look('/blocks?from=-28,60,-28&to=28,68,28')
 
 test('the roof: three by three, two high, and every block has one to hold on to', () => {
   const l = land({ solid: p => p[1] < 64 && !(Math.abs(p[0]) < 4 && Math.abs(p[2]) < 4) || p[0] === 9 && p[1] < 70 })
-  const { center, place } = coverSpot(view(l), [-6, 64, 0])
-  assert.equal(place.length, COVER_NEEDS)
+  const { center, post, roof } = coverSpot(view(l), [-6, 64, 0])
+  const place = [...post, ...roof]
+  assert.equal(place.length + 1, COVER_NEEDS)
+  assert.deepEqual(roof.at(-1), [center[0], center[1] + 2, center[2]])
   for (const p of place) {
     assert.equal(l.name(p), 'air')
     assert.ok([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(d => l.name(p.map((v, i) => v + d[i])) !== 'air'), key(p))
@@ -40,7 +42,7 @@ test('the roof: three by three, two high, and every block has one to hold on to'
 
 function hunter({ dim = 'overworld', stopAt = null, forest = true, solid } = {}) {
   const l = land({ solid })
-  const w = { l, pos: [0, 64, 0], dim, inv: { cobblestone: 20 }, fights: [], trips: [], waypoints: {}, mobs: 4, said: [], hp: 20 }
+  const w = { l, pos: [0, 64, 0], dim, inv: { cobblestone: 20, iron_pickaxe: 1 }, fights: [], trips: [], waypoints: {}, mobs: 4, said: [], hp: 20 }
   const refuse = code => { throw new ActionError({ code, action: 'ask_player', evidence: {} }) }
   w.c = {
     progress: {}, ctx: { bridge: { protocol: 8, look: async path => (path.startsWith('/entities') ? { ok: true, entities: w.seen ?? [] } : l.look(path)) }, check() {} }, pickUpMs: 1,
@@ -55,12 +57,16 @@ function hunter({ dim = 'overworld', stopAt = null, forest = true, solid } = {})
       else if (cmd === 'explore') return { evidence: { pos: [100, 64, 100] } }
       else if (cmd === 'place_block') {
         if (stopAt === l.put.size) { stopAt = null; refuse('CANCELLED') }
+        const has = (x, y, z) => l.name([a.pos[0] + x, a.pos[1] + y, a.pos[2] + z]) !== 'air'
+        // Only the top of the block below to click on: she has to look down on it
+        if (![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([x, z]) => has(x, 0, z)) && !(has(0, -1, 0) && w.pos[1] + 1.62 > a.pos[1])) refuse('NAV_NO_PATH')
+        assert.ok(w.inv[a.item]-- > 0)
         l.put.set(key(a.pos), a.item)
-        w.inv[a.item]--
       } else if (cmd === 'gather') {
         assert.equal(w.dim, 'the_nether')
         w.inv[a.item] = (w.inv[a.item] ?? 0) + a.count
       } else if (cmd === 'dig_block') {
+        if (!w.inv.iron_pickaxe) refuse('MISSING_TOOL')
         w.inv[l.put.get(key(a.pos))]++
         l.put.delete(key(a.pos))
       } else if (cmd === 'attack') {
@@ -148,5 +154,17 @@ test('stones used up on the way: she digs what is there', async () => {
     return act(cmd, a, o)
   }
   assert.equal((await hunt(w, 2)).gained, 2)
-  assert.deepEqual([w.inv.netherrack, w.inv.cobblestone, w.l.put.size], [11, 3, 0])
+  assert.deepEqual([w.inv.netherrack, w.inv.cobblestone, w.l.put.size], [12, 3, 0])
+})
+
+test('stones that cannot be taken back are told, not forgotten', async () => {
+  const w = hunter()
+  const act = w.c.act
+  w.c.act = async (cmd, a, o) => {
+    if (cmd === 'attack' && w.mobs === 3) w.inv.iron_pickaxe = 0 // it broke
+    return act(cmd, a, o)
+  }
+  const ev = await hunt(w, 2)
+  assert.equal(ev.left.length, w.l.put.size)
+  assert.match(reportCall({ cmd: 'hunt_item' }, ev), /有 11 塊搭頂的石頭沒拆掉/)
 })

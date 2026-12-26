@@ -5,7 +5,7 @@ import { dist } from './memory.js'
 
 /** What it is made of. Endermen carry none of these away. */
 export const COVER_BLOCKS = ['cobblestone', 'cobbled_deepslate', 'netherrack', 'blackstone', 'stone', 'andesite', 'diorite', 'granite', 'tuff', 'basalt', 'deepslate', 'end_stone']
-export const COVER_NEEDS = 11 // the post two, the roof nine
+export const COVER_NEEDS = 12 // the post two, the roof nine, and one to stand on for a while
 const AROUND = [-1, 0, 1].flatMap(x => [-1, 0, 1].map(z => [x, z]))
 const OPEN = 2 // blocks beyond the roof that should be ground they can stand on
 const ENOUGH = 28 // of the 40 spots around it
@@ -20,7 +20,9 @@ export function reachFrom(blocks, at) {
 }
 
 /**
- * The nearest place for one: { center, place }, place in the order in which each block has another one to hold on to.
+ * The nearest place for one: { center, post, roof, beside }, in the order in which each block has another one to hold on
+ * to. The first block of the roof goes on top of the post, which she only sees from a block higher: standing on one in
+ * the middle. The rest can be done from the ground, the one over the middle last. beside: where to step down to.
  * blocks: the answer of /blocks. at: where she stands; only what she can walk to from there counts. to: what it should be
  * near, not: places to keep away from. Null when there is no even ground without lava around.
  */
@@ -52,5 +54,6 @@ export function coverSpot(blocks, at, { to = at, not = [] } = {}) {
     const q = [p[0] + x, p[1], p[2] + z]
     if (within(q) && !roof.some(r => dist(r, q) === 0)) roof.push(q)
   }
-  return { center, place: [corner, up(corner), ...roof] }
+  const middle = q => q[0] === center[0] && q[2] === center[2]
+  return { center, post: [corner, up(corner)], roof: [...roof.filter(q => !middle(q)), up(center, 2)], beside: [center[0] + 1, center[1], center[2]] }
 }

@@ -36,7 +36,7 @@ const NAMED = /^(?!.*(緋紅|紅色|crimson)).*(扭曲|森林|終界使者|小�
 const SPOTS = 8 // places where she puts up a cover before she gives up
 const LOOK = 28
 const BELOW = 4
-const HOLD_SEC = 60
+const HOLD_SEC = 30
 const FURTHER = 16 // blocks: less is not worth looking again
 
 /** Eats and waits until she is fit for a fight. Fails when that does not happen: another fight would kill her. */
@@ -219,7 +219,9 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
     }
 
     if (await got() < count) {
-      if (!blockOf(s)) await obtain(c, { item: 'cobblestone', count: COVER_NEEDS })
+      // Without one she could not take the roof down again
+      if (!Object.keys(s?.inv ?? {}).some(id => /_pickaxe$/.test(id) && s.inv[id] > 0)) await obtain(c, { item: 'stone_pickaxe', count: 1 })
+      if (!blockOf(await c.state())) await obtain(c, { item: 'cobblestone', count: COVER_NEEDS })
       if (nether) await toForest(c)
     }
     let have
@@ -256,8 +258,8 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
     }
     await takeDown(c)
     await goBack(c)
-    if (have < count) throw fail('HUNT_SHORT', { item, target, gained: have, count, killed: p.killed, ...(nether && { nether }), ...(!p.stood && { noSpot: true }) })
-    return { item, target, gained: have, killed: p.killed }
+    if (have < count) throw fail('HUNT_SHORT', { item, target, gained: have, count, killed: p.killed, ...(nether && { nether }), ...(!p.stood && { noSpot: true }), ...(p.left?.length && { left: p.left }) })
+    return { item, target, gained: have, killed: p.killed, ...(p.left?.length && { left: p.left }) }
   }
 
   function blockOf(s) {
@@ -327,11 +329,20 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
     const spot = coverSpot(blocks, at, { to: near ?? at, not: p.bad ?? [] })
     if (!spot) return null
     try {
-      for (const pos of spot.place) {
+      const put = async pos => {
         p.placed.push(pos) // first, so that a stop in between does not leave it standing
         c.saveProgress()
         await c.act('place_block', { item, pos })
       }
+      const { center, post, roof, beside } = spot
+      for (const pos of [...post, center]) await put(pos)
+      await c.act('goto', { pos: [center[0], center[1] + 1, center[2]], range: 0 })
+      await put(roof[0])
+      await c.act('goto', { pos: beside, range: 0 })
+      for (const pos of roof.slice(1)) await put(pos)
+      if (!await takeBack(c, center)) throw fail('BLOCKED')
+      p.placed = p.placed.filter(q => dist(q, center) > 0)
+      c.saveProgress()
     } catch (e) {
       if (!(e instanceof ActionError)) throw e
       p.bad = [...(p.bad ?? []), spot.center]
@@ -341,21 +352,27 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
     return spot.center
   }
 
-  /** Takes back what she put there, the last one first. */
+  /** Digs up one block she put there. False when it is still standing. */
+  async function takeBack(c, pos) {
+    const r = await c.ctx.bridge.look(`/blocks?from=${pos}&to=${pos}&states=1`)
+    const there = r?.palette?.[r.data?.[0] ?? 0]?.match(/^[^[]+/)?.[0]
+    if (!COVER_BLOCKS.includes(there)) return true
+    try {
+      const { evidence } = await c.act('dig_block', { pos })
+      await pickUp(c, evidence?.onGround)
+      return true
+    } catch (e) {
+      if (!(e instanceof ActionError)) throw e
+      return false
+    }
+  }
+
+  /** Takes back what she put there, the last one first. What she cannot get at is told in the end. */
   async function takeDown(c) {
     const p = c.progress
     while (p.placed.length) {
       const pos = p.placed.at(-1)
-      const r = await c.ctx.bridge.look(`/blocks?from=${pos}&to=${pos}&states=1`)
-      const there = r?.palette?.[r.data?.[0] ?? 0]?.match(/^[^[]+/)?.[0]
-      if (COVER_BLOCKS.includes(there)) {
-        try {
-          const { evidence } = await c.act('dig_block', { pos })
-          await pickUp(c, evidence?.onGround)
-        } catch (e) {
-          if (!(e instanceof ActionError)) throw e
-        }
-      }
+      if (!await takeBack(c, pos)) p.left = [...(p.left ?? []), pos]
       p.placed.pop()
       c.saveProgress()
     }

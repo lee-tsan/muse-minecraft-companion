@@ -932,7 +932,7 @@ export function reportCall({ cmd }, ev) {
       return ev.short ? `我只有 ${ev.given} 個${what}，都給你了${ground ? `，${ground}` : ''}` : ground
     }
     case 'attack': return `打倒${ev.killed > 1 ? ` ${ev.killed} 隻` : ''}${ev.label ?? (ev.target ? mobLabel(ev.target) : '那隻')}了`
-    case 'hunt_item': return `打到 ${ev.gained} 個${itemLabel(ev.item)}了，一共打倒 ${ev.killed} 隻${mobLabel(ev.target)}`
+    case 'hunt_item': return `打到 ${ev.gained} 個${itemLabel(ev.item)}了，一共打倒 ${ev.killed} 隻${mobLabel(ev.target)}${ev.left?.length ? `。有 ${ev.left.length} 塊搭頂的石頭沒拆掉，在 ${ev.left[0].join(', ')} 旁邊` : ''}`
     case 'harvest': {
       const n = Object.values(ev?.harvested ?? {}).reduce((s, x) => s + x, 0)
       const kinds = Object.entries(ev?.harvested ?? {}).map(([k, x]) => `${cropLabel(k)} ${x} 株`).join('、')
