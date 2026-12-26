@@ -100,6 +100,7 @@ export class Brain {
   thought = null
   #spokeUpAt = -Infinity
   #toldEvents = -Infinity
+  #scene = null
 
   // serverAsk(commands) -> answers: RCON on the server this computer runs, read-only. Null without one.
   constructor({ cfg, bridge, arbiter, memory, desk, mailbox, caps, tracer, reflexCfg = {}, locator = async () => null, gifts = null, serverAsk = null, now = Date.now, retryDelayMs = 500, canCompact = true, stuckFightMs = 90000, journal = null, awareness = null, voiceLlm = null }) {
@@ -1223,6 +1224,10 @@ export class Brain {
     const news = awareness.events.filter(e => e.worth && e.at > this.#toldEvents && t - e.at < 2 * 60000).at(-1)
     const asking = this.#question && this.#question.until > t
     const reason = news && !asking && t - this.#spokeUpAt >= (this.cfg.lookQuietMs ?? 5 * 60000) ? news.text : null
+    // Nothing new: leave the graphics card alone
+    const scene = `${awareness.describe()}|${awareness.events.at(-1)?.at}`
+    if (!reason && scene === this.#scene) return
+    this.#scene = scene
     const { epoch } = arbiter
     const heard = this.#lastHeard
     const r = await voice.look({ reason }).catch(e => this.trace(null, 'voice_error', { error: e.message }))

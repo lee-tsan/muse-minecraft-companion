@@ -170,6 +170,9 @@ test('she looks around by herself, notes changes, and speaks up only when it is 
   await brain.ponder()
   assert.equal(body.said.length, 0) // nothing happened: a thought, no words
   assert.equal(brain.thought.text, '有點可怕')
+  const calls = asked.length
+  await brain.ponder()
+  assert.equal(asked.length, calls) // nothing new: the model is not asked again
   body.world.mobs = [player(20), { id: 2, uuid: 'b', type: 'zombie', name: 'Zombie', dist: 9, hp: 20 }]
   await brain.lookAround()
   await brain.ponder()
