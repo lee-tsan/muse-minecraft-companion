@@ -397,7 +397,7 @@ export class Brain {
       .catch(err => this.trace(traceId, 'bug', { where: 'think', error: err.stack }))
   }
 
-  async #onRule({ rule, text, name, nums, toMe, size, minutes, item, count, building, target, that, weapon, person, crop, dim, fly, ok, boat, dir, length, width, height, from, to, torch, outside, animal, pairs, sec, range, mine, here, find, again, radius, kind, option, theirs, autoPotion, autoTotem, one }, ctx) {
+  async #onRule({ rule, text, name, nums, toMe, size, minutes, item, count, give, building, target, that, weapon, person, crop, dim, fly, ok, boat, dir, length, width, height, from, to, torch, outside, animal, pairs, sec, range, mine, here, find, again, radius, kind, option, theirs, autoPotion, autoTotem, one }, ctx) {
     const { sender } = ctx
     const { arbiter } = this
     // "…，不要坐船" holds for every walk from now on
@@ -478,6 +478,10 @@ export class Brain {
       }
       case 'guard': return calls('guard', { player: sender }, '好，我跟著你，你打什麼我就跟著打')
       case 'gifts': return this.say(await this.giftAdvice(sender), sender)
+      case 'loot': {
+        this.say(`好，我去打 ${count} 個${itemLabel(item)}`, sender)
+        return this.#doCalls([{ cmd: 'hunt_item', args: { item, count } }, ...(give ? [{ cmd: 'give_item', args: { player: sender, item, count } }] : [])], ctx)
+      }
       case 'attack': {
         const go = (args, who) => {
           this.say(`好，我${weapon === 'bow' ? '用弓箭' : '去'}打${who}`, sender)

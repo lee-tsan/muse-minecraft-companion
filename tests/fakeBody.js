@@ -441,6 +441,7 @@ const WORK = {
     if (i < 0) return { err: err('NO_TARGET', 'ask_player', { nearby: [] }) }
     if (n < 3) return undefined
     const [m] = w.mobs.splice(i, 1)
+    for (const [k, x] of Object.entries(m.drops ?? {})) add(w.inv, k, x)
     return { evidence: { type: m.type, killed: 1, gained: m.drops ?? {}, onGround: [], weapons: [a.weapon ?? 'melee'] } }
   },
   harvest(w, a) {

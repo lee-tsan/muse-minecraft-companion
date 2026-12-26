@@ -6,6 +6,7 @@ import { giftQuestion } from './gifts.js'
 import { clearBox, clearOrder, sortOrder, torchOrder, tunnelOrder } from './chores.js'
 import { breedOrder, exploreOrder, fishOrder, milkOrder, pickupOrder, shearOrder, standGuardOrder } from './life.js'
 import { storageOrder } from './storage.js'
+import { lootOrder } from './loot.js'
 import { boneMealOrder, enchantOrder, remedyOrder } from './gear.js'
 
 const WINDOW_MS = 15000
@@ -148,6 +149,8 @@ export function matchRule(text, { pending = false, waypoints = [], people = [] }
   const post = standGuardOrder(flat)
   if (post) return { rule: 'stand_guard', ...post }
   if (guardOrder(parts.join(''))) return { rule: 'guard' }
+  const loot = lootOrder(flat, text)
+  if (loot) return { rule: 'loot', ...loot }
   const attack = attackOrder(parts.join(''), text, people)
   if (attack) return { rule: 'attack', ...attack }
   const crop = harvestOrder(parts.join('')) ?? harvestOrder(text)

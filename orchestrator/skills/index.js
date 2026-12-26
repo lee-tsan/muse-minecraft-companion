@@ -11,6 +11,7 @@ import { mobLabel } from '../mobs.js'
 import { FOOD, STRUCTURE_LABEL } from '../life.js'
 import { enchantText } from '../gear.js'
 import { storageSkills } from './storage.js'
+import { lootSkills } from './loot.js'
 
 const OBTAIN_SEC = 25
 const OBTAIN_RANGE = 16
@@ -591,6 +592,7 @@ skills.sort_chests = async (c, a) => {
 }
 
 Object.assign(skills, storageSkills({ useChest, walk }))
+Object.assign(skills, lootSkills({ walk, pickUp }))
 
 /** From protocol 6 on: animals, fishing, standing guard, picking things up and looking for structures. */
 const life = c => (c.ctx.bridge?.protocol ?? 1) >= 6
@@ -866,7 +868,7 @@ export async function runSkill(c, { cmd, args }, { retries = 2, delayMs = 500, o
   }
 }
 
-const LABEL = { follow: '跟隨', guard: '護衛', attack: '打', come: '過去找你', go_waypoint: '去', set_waypoint: '記地點', give_item: '拿給你', harvest: '收成', plant: '種', store: '放進箱子', take: '從箱子拿', gather: '採', obtain: '準備', smelt: '燒', sleep: '睡覺', eat: '吃東西', goto: '走過去', craft: '合成', equip: '換裝備', use_item: '使用', dig_block: '挖方塊', place_block: '放方塊', build_schematic: '照圖蓋', villager_talk: '跟村民聊天', villager_answer: '回答村民', villager_command: '請村民做事', villager_gift: '送村民', register_building: '登記房子', build_portal: '蓋地獄門', fly: '飛過去', tunnel: '挖隧道', clear_area: '清空那塊地', sort_chests: '整理箱子', sort_store: '整理倉庫', move_to_store: '把箱子搬到倉庫', breed: '餵動物', shear: '剪羊毛', milk: '擠奶', fish: '釣魚', stand_guard: '站崗', pickup: '撿東西', explore: '找地方', bone_meal: '用骨粉催熟', enchant: '附魔' }
+const LABEL = { follow: '跟隨', guard: '護衛', attack: '打', hunt_item: '打', come: '過去找你', go_waypoint: '去', set_waypoint: '記地點', give_item: '拿給你', harvest: '收成', plant: '種', store: '放進箱子', take: '從箱子拿', gather: '採', obtain: '準備', smelt: '燒', sleep: '睡覺', eat: '吃東西', goto: '走過去', craft: '合成', equip: '換裝備', use_item: '使用', dig_block: '挖方塊', place_block: '放方塊', build_schematic: '照圖蓋', villager_talk: '跟村民聊天', villager_answer: '回答村民', villager_command: '請村民做事', villager_gift: '送村民', register_building: '登記房子', build_portal: '蓋地獄門', fly: '飛過去', tunnel: '挖隧道', clear_area: '清空那塊地', sort_chests: '整理箱子', sort_store: '整理倉庫', move_to_store: '把箱子搬到倉庫', breed: '餵動物', shear: '剪羊毛', milk: '擠奶', fish: '釣魚', stand_guard: '站崗', pickup: '撿東西', explore: '找地方', bone_meal: '用骨粉催熟', enchant: '附魔' }
 
 /** "從箱子拿 火把 10 個", for talking to the player. */
 export function describeCall({ cmd, args = {} }) {
@@ -914,6 +916,7 @@ export function reportCall({ cmd }, ev) {
       return ev.short ? `我只有 ${ev.given} 個${what}，都給你了${ground ? `，${ground}` : ''}` : ground
     }
     case 'attack': return `打倒${ev.killed > 1 ? ` ${ev.killed} 隻` : ''}${ev.label ?? (ev.target ? mobLabel(ev.target) : '那隻')}了`
+    case 'hunt_item': return `打到 ${ev.gained} 個${itemLabel(ev.item)}了，一共打倒 ${ev.killed} 隻${mobLabel(ev.target)}`
     case 'harvest': {
       const n = Object.values(ev?.harvested ?? {}).reduce((s, x) => s + x, 0)
       const kinds = Object.entries(ev?.harvested ?? {}).map(([k, x]) => `${cropLabel(k)} ${x} 株`).join('、')

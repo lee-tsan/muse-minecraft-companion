@@ -835,6 +835,17 @@ test('what the player really typed: give me wood, what is the problem, hit the c
   assert.equal(brain.arbiter.current, null)
 })
 
+test('five pearls are counted in the bag, then handed over', async t => {
+  const { body, heard } = await withApp(t)
+  body.world.mobs = Array.from({ length: 9 }, (_, i) => ({ type: 'enderman', drops: i % 2 ? { ender_pearl: 1 } : {} }))
+  body.chat('Player1', '多慧，去打兩個珍珠給我')
+  await heard(/我去打 2 個終界珍珠/)
+  await until(() => body.started.some(a => a.cmd === 'give_item'), 8000)
+  assert.equal(body.started.filter(a => a.cmd === 'attack').length, 4)
+  const give = body.started.find(a => a.cmd === 'give_item').args
+  assert.deepEqual([give.item, give.count, give.player], ['ender_pearl', 2, 'Player1'])
+})
+
 test('attack with the bow, that one, a villager by name, and never a player', async t => {
   const { body, call, heard } = await withApp(t)
   const sent = () => body.started.filter(a => a.cmd === 'attack').map(a => a.args)

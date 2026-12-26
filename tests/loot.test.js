@@ -1,0 +1,81 @@
+// Hunting for what creatures drop: the number in the bag counts, not the kills.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { ActionError } from '../orchestrator/errors.js'
+import { matchRule } from '../orchestrator/l0Rules.js'
+import { describeCall, reportCall, runSkill } from '../orchestrator/skills/index.js'
+import { explain } from '../orchestrator/errors.js'
+
+test('what counts as an order for drops', () => {
+  const pearls = { rule: 'loot', item: 'ender_pearl', count: 5 }
+  for (const s of ['去打五個珍珠', '打五個終界珍珠', '幫我去刷 5 顆珍珠', '去打五個珍珠回來', 'farm 5 ender pearls']) assert.deepEqual(matchRule(s), pearls, s)
+  assert.deepEqual(matchRule('去打五個珍珠給我'), { ...pearls, give: true })
+  assert.deepEqual(matchRule('打十根骨頭'), { rule: 'loot', item: 'bone', count: 10 })
+  for (const s of ['打五隻終界使者', '去殺兩隻羊']) assert.equal(matchRule(s)?.rule, 'attack', s)
+  for (const s of ['打雞蛋', '不要打珍珠', '打鐵錠', '打骨頭怪物']) assert.notEqual(matchRule(s)?.rule, 'loot', s)
+})
+
+/** herds: how many endermen stand near each spot she looks from, by number of walks so far; drop(kill) -> pearls */
+function world({ herds, drop = () => 1, inv = {}, failWalk = () => null }) {
+  const w = { inv: { ...inv }, pos: [0, 64, 0], walks: [], attacks: [], said: [], kills: 0 }
+  const refuse = code => { throw new ActionError({ code, action: 'ask_player', evidence: {} }) }
+  w.c = {
+    progress: {}, memory: {}, ctx: { bridge: { protocol: 7 }, check() {} }, pickUpMs: 1,
+    saveProgress() {}, tell: s => w.said.push(s), budget: () => undefined,
+    state: async () => ({ pos: w.pos, dim: 'overworld', inv: { ...w.inv } }),
+    async act(cmd, a) {
+      if (cmd === 'attack') {
+        w.attacks.push(a)
+        const i = w.walks.length
+        if (!herds[i]) refuse('NO_TARGET')
+        herds[i]--
+        const n = drop(++w.kills)
+        if (n) w.inv.ender_pearl = (w.inv.ender_pearl ?? 0) + n
+        return { evidence: { type: 'enderman', killed: 1, gained: {}, onGround: [] } }
+      }
+      assert.equal(cmd, 'goto')
+      w.walks.push(a.pos)
+      const code = failWalk(w.walks.length)
+      if (code) refuse(code)
+      w.pos = a.pos
+      return { evidence: {} }
+    },
+  }
+  return w
+}
+const hunt = (w, count = 5) => runSkill(w.c, { cmd: 'hunt_item', args: { item: 'ender_pearl', count } })
+
+test('she goes on until the pearls are in the bag, and pearls she had before do not count', async () => {
+  const w = world({ herds: [20], drop: k => k % 2, inv: { ender_pearl: 3 } })
+  const ev = await hunt(w)
+  assert.deepEqual(ev, { item: 'ender_pearl', target: 'enderman', gained: 5, killed: 9 })
+  assert.equal(w.inv.ender_pearl, 8)
+  assert.ok(w.attacks.every(a => a.weapon === 'melee'))
+  assert.match(reportCall({ cmd: 'hunt_item' }, ev), /打到 5 個終界珍珠了，一共打倒 9 隻/)
+  assert.match(describeCall({ cmd: 'hunt_item', args: { item: 'ender_pearl', count: 5 } }), /打 終界珍珠 5 個/)
+})
+
+test('with none around she looks further, past a corner she cannot reach, and comes back', async () => {
+  const w = world({ herds: [1, 0, 0, 4], failWalk: n => n === 2 && 'NAV_NO_PATH' })
+  assert.equal((await hunt(w)).killed, 5)
+  assert.equal(w.said.length, 1)
+  assert.deepEqual(w.pos, [0, 64, 0])
+})
+
+test('she gives up in the end and says how many she got', async () => {
+  const w = world({ herds: [2] })
+  const e = await hunt(w).then(() => null, x => x)
+  assert.equal(e.err.code, 'HUNT_SHORT')
+  assert.deepEqual([e.err.evidence.gained, e.err.evidence.killed, w.walks.length], [2, 2, 13])
+  assert.match(explain(e.err), /只打到 2 個終界珍珠.*晚上/)
+})
+
+test('after a stop the count goes on from where it was', async () => {
+  const w = world({ herds: [9] })
+  const act = w.c.act
+  w.c.act = async (cmd, a) => { if (w.kills === 2) throw new Error('stopped'); return act(cmd, a) }
+  await assert.rejects(hunt(w), /stopped/)
+  w.c.act = act
+  const ev = await hunt(w)
+  assert.deepEqual([ev.gained, ev.killed, w.inv.ender_pearl], [5, 5, 5])
+})
