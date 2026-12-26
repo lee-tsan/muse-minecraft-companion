@@ -43,6 +43,7 @@ export function loadConfig({ file = path.join(ROOT, '.env'), env = process.env }
     owner: str('BOT_OWNER'), // the player whom orders from the Muse app are for. Empty: whoever talked to her last
     quickNames: str('BOT_QUICK_NAMES', 'DH').split(',').map(s => s.trim()).filter(Boolean), // called by these, the local model answers. The others go to L2
     voice: str('BOT_VOICE', 'true') === 'true', // the local model finds the words for answers and reports
+    voiceTimeoutMs: num('VOICE_TIMEOUT_SEC', 3.5) * 1000, // after this the fixed line is said. A larger model needs more
     lookSec: num('LOOK_SEC', 15), // she looks around by herself this often. 0: never
     ponderSec: num('PONDER_SEC', 60), // the local model hears what is going on this often. 0: never
     lookQuietMs: num('LOOK_QUIET_MIN', 5) * 60000, // at least this long between two things she says unasked

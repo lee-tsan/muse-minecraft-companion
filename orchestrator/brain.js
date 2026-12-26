@@ -94,7 +94,7 @@ export class Brain {
   constructor({ cfg, bridge, arbiter, memory, desk, mailbox, caps, tracer, reflexCfg = {}, locator = async () => null, gifts = null, serverAsk = null, now = Date.now, retryDelayMs = 500, canCompact = true, stuckFightMs = 90000, journal = null, awareness = null, voiceLlm = null }) {
     this.stuckFightMs = stuckFightMs
     Object.assign(this, { cfg, bridge, arbiter, memory, desk, mailbox, caps, tracer, reflexCfg, locator, gifts, serverAsk, now, retryDelayMs, canCompact, journal, awareness })
-    this.voice = voiceLlm && new Voice({ llm: voiceLlm, context: about => this.situation(about), trace: (stage, data) => this.trace(null, stage, data) })
+    this.voice = voiceLlm && new Voice({ llm: voiceLlm, timeoutMs: cfg.voiceTimeoutMs, context: about => this.situation(about), trace: (stage, data) => this.trace(null, stage, data) })
     this.addressing = new Addressing({ wakeNames: [...cfg.wakeNames, ...(cfg.quickNames ?? [])], now })
     this.quickName = new Addressing({ wakeNames: cfg.quickNames ?? [], now })
     this.secretary = new Secretary({ memory, bridge, arbiter, now })
