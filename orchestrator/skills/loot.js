@@ -27,7 +27,7 @@ const REST_SEC = 90
 const ALWAYS_ALONE = new Set(['enderman', 'blaze'])
 const PUMPKIN = 'carved_pumpkin' // with this on her head endermen do not mind being looked at
 
-const nothingHere = e => e instanceof ActionError && /^(NO_TARGET|NAV_|TIMEOUT)/.test(e.err.code)
+const nothingHere = e => e instanceof ActionError && /^(NO_TARGET|NAV_|TIMEOUT|CMD_TIMEOUT)/.test(e.err.code)
 
 /** From protocol 8 on the body can fight without leaving its place, tells who is angry, and finds a warped forest. */
 const holds = c => (c.ctx.bridge?.protocol ?? 1) >= 8
@@ -38,6 +38,9 @@ const STUCK_MS = 25000
 const LOOK = 28
 const BELOW = 4
 const HOLD_SEC = 30
+const ONE_SEC = 90 // for one of them: an angry one that cannot get to her keeps the body waiting for good
+const CALM_SEC = 45 // they forget after 20 to 40 seconds
+const GATE = 40
 const FURTHER = 16 // blocks: less is not worth looking again
 
 /** Eats and waits until she is fit for a fight. Fails when that does not happen: another fight would kill her. */
@@ -250,6 +253,11 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
     }
     let have
     while ((have = await got()) < count && p.spots < SPOTS && p.killed < MAX_KILLS) {
+      if (!p.spot && await angry()) { // before the roof is up it would have her
+        const s = await c.state()
+        if (p.gate && p.gate.dim === s?.dim && dist(s.pos, p.gate.pos) <= GATE) await c.act('goto', { pos: p.gate.pos, range: 2 }, { timeoutSec: LEG_SEC, brave: true }).catch(e => { if (!nothingHere(e)) throw e })
+        await calm(c, angry)
+      }
       const center = await putUp(c, target)
       if (center) {
         p.stood = true
@@ -257,7 +265,7 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
         await rest(c, { item, got })
         for (;;) {
           try {
-            await c.act('attack', { target, count: 1, weapon: 'melee', hold: true, waitSec: HOLD_SEC }, { timeoutSec: FIGHT_SEC, brave: true })
+            await c.act('attack', { target, count: 1, weapon: 'melee', hold: true, waitSec: HOLD_SEC }, { timeoutSec: ONE_SEC, brave: true })
             p.killed++
             p.dry = 0
             c.saveProgress()
@@ -269,6 +277,7 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
             await rest(c, { item, got })
           } catch (e) {
             if (!nothingHere(e)) throw e
+            await calm(c, angry) // under the roof they do not get her
             break
           }
         }
@@ -286,6 +295,15 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
     return { item, target, gained: have, killed: p.killed, ...(p.left?.length && { left: p.left }) }
   }
 
+  /** Waits until none of them is after her any more. */
+  async function calm(c, angry) {
+    const until = Date.now() + (c.calmMs ?? CALM_SEC * 1000)
+    while (Date.now() < until && await angry()) {
+      await new Promise(resolve => setTimeout(resolve, Math.min(1000, (c.calmMs ?? 4000) / 4)))
+      c.ctx.check()
+    }
+  }
+
   function blockOf(s) {
     return COVER_BLOCKS.find(id => (s?.inv?.[id] ?? 0) >= COVER_NEEDS)
   }
@@ -295,14 +313,20 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
    * player marked, or where she found it before, it is only a few steps.
    */
   async function toForest(c) {
+    const p = c.progress
     const known = Object.entries(c.memory.world?.waypoints ?? {}).filter(([name, w]) => w.dim === 'the_nether' && NAMED.test(name))
       .sort(([, x], [, y]) => (y.at ?? 0) - (x.at ?? 0))[0]?.[1]
     const lost = e => {
-      if (!(e instanceof ActionError) || !/^(NO_TARGET|NAV_|STALLED|TIMEOUT)/.test(e.err.code)) throw e
+      if (!(e instanceof ActionError) || !/^(NO_TARGET|NAV_|STALLED|TIMEOUT|CMD_TIMEOUT)/.test(e.err.code)) throw e
       throw new ActionError(fail('NO_FOREST', { why: e.err.code, known: !!known }).err, e)
     }
     const here = await c.state()
-    if (here?.dim !== 'the_nether') await travel(c, { dim: 'the_nether' })
+    if (here?.dim !== 'the_nether') {
+      await travel(c, { dim: 'the_nether' })
+      const now = await c.state()
+      p.gate = now?.pos && { pos: now.pos.map(Math.floor), dim: now.dim }
+      c.saveProgress()
+    }
     if (known) await travel(c, { pos: known.pos, range: 8 }).catch(lost)
     else c.tell(`到地獄了，我找一下${FOREST}`)
     const { evidence } = await c.act('explore', { find: 'warped_forest', radius: 128 }, { budget: undefined }).catch(lost)

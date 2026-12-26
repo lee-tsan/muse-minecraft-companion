@@ -9,6 +9,7 @@ export const COVER_NEEDS = 12 // the post two, the roof nine, and one to stand o
 const AROUND = [-1, 0, 1].flatMap(x => [-1, 0, 1].map(z => [x, z]))
 const OPEN = 2 // blocks beyond the roof that should be ground they can stand on
 const ENOUGH = 28 // of the 40 spots around it
+const TALL = 200 // spots three blocks high in one piece: in less than that none of them gets to her
 const LAVA = 4 // blocks to keep away from it: a blow can push her out
 export const CLEAR = 16 // blocks from any of them while she builds: until the roof is up they can get at her
 const APART = 12 // from places that did not work
@@ -40,7 +41,35 @@ export function coverSpot(blocks, at, { not = [], away = [] } = {}) {
     }
     return n
   }
-  const best = reach.filter(p => !not.some(q => dist(p, q) < APART))
+  // Which ground three blocks high hangs together, and on which of it they stand
+  const tall = p => stand(p) && AIR.test(name(up(p, 2)))
+  const piece = new Map() // key -> { size, theirs }
+  const pieceOf = p => {
+    if (piece.has(p.join())) return piece.get(p.join())
+    if (!tall(p)) return null
+    const one = { size: 0, theirs: false }
+    const todo = [p]
+    piece.set(p.join(), one)
+    while (todo.length) {
+      const q = todo.pop()
+      one.size++
+      for (const [, x, z] of SIDES) for (const y of [0, 1, -1]) {
+        const n = [q[0] + x, q[1] + y, q[2] + z]
+        if (piece.has(n.join()) || !tall(n)) continue
+        piece.set(n.join(), one)
+        todo.push(n)
+      }
+    }
+    return one
+  }
+  for (const q of away) for (const y of [0, 1, -1]) {
+    const one = pieceOf([Math.floor(q[0]), Math.floor(q[1]) + y, Math.floor(q[2])])
+    if (one) one.theirs = true
+  }
+  for (const p of reach) pieceOf(p)
+  const known = [...piece.values()].some(x => x.theirs)
+  const comes = p => { const one = pieceOf(p); return one && one.size >= TALL && (!known || one.theirs) }
+  const best = reach.filter(p => comes(p)).filter(p => !not.some(q => dist(p, q) < APART))
     .filter(p => !away.some(q => dist(p, q) < CLEAR))
     .sort((a, b) => dist(a, at) - dist(b, at))
     .find(p => AROUND.every(([x, z]) => {

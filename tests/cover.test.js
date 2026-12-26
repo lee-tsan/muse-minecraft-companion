@@ -214,3 +214,30 @@ test('stuck at the portal: a few steps away, then again', async () => {
   assert.equal(w.dim, 'overworld')
   assert.notDeepEqual(away[0], away[1])
 })
+
+test('not in a low room that none of them can get into', () => {
+  // The room of the portal: 9 by 9 and high, but the only way out is two blocks high; the hall begins at x 12
+  const solid = p => {
+    const [x, y, z] = p
+    if (y < 64) return true
+    if (Math.abs(x) <= 4 && Math.abs(z) <= 4) return y > 67
+    if (x > 4 && x < 12 && Math.abs(z) <= 1) return y > 65
+    return x < 12
+  }
+  const l = land({ solid })
+  for (const away of [[], [[26, 64, 20]]]) assert.ok(coverSpot(view(l), [0, 64, 0], { away }).center[0] > 12)
+})
+
+test('waiting for one that never comes ends, and she tries elsewhere', async () => {
+  const w = hunter()
+  const act = w.c.act, at = []
+  w.c.calmMs = 20
+  w.seen = [{ type: 'enderman', angry: true, pos: [130, 64, 100], dist: 30 }]
+  w.c.act = async (cmd, a, o) => {
+    if (cmd === 'attack' && at.push(w.pos) === 1) throw new ActionError({ code: 'CMD_TIMEOUT', action: 'retry', evidence: {} })
+    if (cmd === 'attack') w.seen = []
+    return act(cmd, a, o)
+  }
+  assert.equal((await hunt(w, 1)).gained, 1)
+  assert.ok(at.length === 2 && key(at[0]) !== key(at[1]), JSON.stringify(at))
+})
