@@ -1,7 +1,7 @@
 // Endermen from under a low roof: where it can stand, and that nothing of it stays behind.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { COVER_NEEDS, coverSpot } from '../orchestrator/cover.js'
+import { COVER_NEEDS, coverSpot, nookSpot } from '../orchestrator/cover.js'
 import { ActionError, Interrupted, explain } from '../orchestrator/errors.js'
 import { reportCall, runSkill } from '../orchestrator/skills/index.js'
 
@@ -226,6 +226,10 @@ test('not in a low room that none of them can get into', () => {
   }
   const l = land({ solid })
   for (const away of [[], [[26, 64, 20]]]) assert.ok(coverSpot(view(l), [0, 64, 0], { away }).center[0] > 12)
+  // The tunnel itself: two blocks in from its mouth
+  assert.deepEqual(nookSpot(view(l), [0, 64, 0], { away: [[26, 64, 20]] }), [10, 64, 0])
+  assert.equal(nookSpot(view(l), [0, 64, 0], { not: [[10, 64, 0]] }), null)
+  assert.equal(nookSpot(view(land()), [0, 64, 0]), null)
 })
 
 test('waiting for one that never comes ends, and she tries elsewhere', async () => {
@@ -265,4 +269,22 @@ test('an angry one far off keeps her under the roof, one on another floor does n
   assert.equal((await hunt(w, 1)).gained, 1)
   assert.ok(Date.now() - t < 1500)
   assert.deepEqual(log.filter(x => /attack|pickup/.test(x)), ['attack', 'attack', 'pickup'])
+})
+
+test('a low tunnel into the hall: she fights from there first, builds only when none comes any more', async () => {
+  const solid = p => p[1] < 64 || (p[0] < 112 ? !(Math.abs(p[0] - 100) <= 4 && Math.abs(p[2] - 100) <= 4 && p[1] < 68) && !(p[0] > 104 && Math.abs(p[2] - 100) <= 1 && p[1] < 66) : false)
+  const w = hunter({ solid })
+  const act = w.c.act, from = []
+  w.c.act = async (cmd, a, o) => {
+    if (cmd === 'attack') {
+      from.push([w.pos[0], w.l.put.size])
+      if (from.length === 1) { w.ground = 1; return { evidence: { killed: 1 } } }
+      if (from.length === 2) throw new ActionError({ code: 'NO_TARGET', action: 'ask_player', evidence: {} })
+    }
+    return act(cmd, a, o)
+  }
+  assert.equal((await hunt(w, 3)).gained, 3)
+  assert.deepEqual(from.slice(0, 2), [[110, 0], [110, 0]])
+  assert.ok(from[2][0] > 112 && from[2][1] === 11, JSON.stringify(from))
+  assert.equal(w.l.put.size, 0)
 })

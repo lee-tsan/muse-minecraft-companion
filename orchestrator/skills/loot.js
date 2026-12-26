@@ -3,7 +3,7 @@
 import { ActionError, fail } from '../errors.js'
 import { countOf } from '../items.js'
 import { dist } from '../memory.js'
-import { CLEAR, COVER_BLOCKS, COVER_NEEDS, coverSpot, reachFrom } from '../cover.js'
+import { CLEAR, COVER_BLOCKS, COVER_NEEDS, coverSpot, nookSpot, reachFrom } from '../cover.js'
 import { DROPS } from '../loot.js'
 
 const RING = 56
@@ -239,10 +239,10 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
     p.placed ??= []
     c.saveProgress()
     const got = async () => Math.max(0, countOf((await c.state())?.inv, item) - p.had)
-    const angry = async () => {
+    const angry = async (anywhere = false) => {
       // An angry one was with her from 58 blocks away within five seconds
       const [r, now] = [await c.ctx.bridge.look('/entities?range=64'), await c.state()]
-      return !!r?.ok && r.entities.some(e => e.type === target && e.angry && level(e, now?.pos))
+      return !!r?.ok && r.entities.some(e => e.type === target && e.angry && (anywhere || level(e, now?.pos)))
     }
 
     // After a stop she goes on under the roof that is there: its stones are not in her bag, and out in the open she would die
@@ -261,7 +261,8 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
         if (p.gate && p.gate.dim === s?.dim && dist(s.pos, p.gate.pos) <= GATE) await c.act('goto', { pos: p.gate.pos, range: 2 }, { timeoutSec: LEG_SEC, brave: true }).catch(e => { if (!nothingHere(e)) throw e })
         await calm(c, angry)
       }
-      const center = await putUp(c, target)
+      const nook = p.spot ? null : await findNook(c, target, await angry())
+      const center = nook ?? await putUp(c, target)
       if (center) {
         p.stood = true
         await c.act('goto', { pos: center, range: 0 })
@@ -273,6 +274,7 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
             p.drops = true
             c.saveProgress()
             if (await angry()) continue // out there it would have her
+            await calm(c, () => angry(true), 10) // one on another floor may still come down
             // While she holds her place the body leaves the drops where they fall
             await collect(c, center)
             if (await got() >= count || p.killed >= MAX_KILLS) break
@@ -291,6 +293,7 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
       p.spots++
       c.saveProgress()
       if (p.spots >= SPOTS) break
+      if (nook) continue // the roof next, from here
       if (!await moveOn(c, target)) break
     }
     await takeDown(c)
@@ -306,8 +309,8 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
   }
 
   /** Waits until none of them is after her any more. */
-  async function calm(c, angry) {
-    const until = Date.now() + (c.calmMs ?? CALM_SEC * 1000)
+  async function calm(c, angry, sec = CALM_SEC) {
+    const until = Date.now() + Math.min(c.calmMs ?? Infinity, sec * 1000)
     while (Date.now() < until && await angry()) {
       await new Promise(resolve => setTimeout(resolve, Math.min(1000, (c.calmMs ?? 4000) / 4)))
       c.ctx.check()
@@ -360,17 +363,27 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
   async function moveOn(c, target) {
     const { at, blocks, mobs } = await around(c, target)
     const [near] = mobs
-    const been = c.progress.been
+    const been = c.progress.been ?? []
     const room = p => Math.min(...been.map(q => dist(p, q)), dist(p, at))
     const far = (reachFrom(blocks, at) ?? []).filter(p => room(p) >= FURTHER && !mobs.some(q => dist(p, q) < CLEAR))
     if (!far.length) return false
     const [pos] = near ? far.sort((a, b) => dist(a, near) - dist(b, near)) : far.sort((a, b) => room(b) - room(a))
     try {
-      await c.act('goto', { pos, range: 1 }, { timeoutSec: LEG_SEC })
+      const { placed = [] } = await c.act('goto', { pos, range: 1 }, { timeoutSec: LEG_SEC })
+      c.progress.placed.unshift(...placed.map(x => x.pos)) // what the body put under her feet goes with the roof
     } catch (e) {
       if (!nothingHere(e)) throw e
     }
     return true
+  }
+
+  /** A low tunnel in reach, each one once. With an angry one outside also a second time: walking past it is worse. */
+  async function findNook(c, target, again) {
+    const p = c.progress
+    const { at, blocks, mobs } = await around(c, target)
+    const pos = nookSpot(blocks, at, { not: again ? [] : p.nooks ?? [], away: mobs })
+    if (pos) p.nooks = [...(p.nooks ?? []), pos]
+    return pos
   }
 
   /** Returns where to stand, or null when there is no even ground here. */
