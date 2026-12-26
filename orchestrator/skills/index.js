@@ -321,6 +321,8 @@ const skills = {
   async go_waypoint(c, a) {
     const w = c.memory.findWaypoint(a.name)
     if (!w) throw fail('UNKNOWN_WAYPOINT', { name: a.name })
+    const dim = (await c.state())?.dim
+    if (w.dim && dim && w.dim !== dim) return skills.goto(c, { dim: w.dim, pos: w.pos, range: 2 })
     return (await walk(c, { pos: w.pos, range: 2 })).evidence
   },
 

@@ -1150,3 +1150,22 @@ test('harvest: heard in Chinese and English, the field is where the player is, a
   assert.deepEqual(body.started.at(-1).args.avoid, [{ min: [-5, 60, -5], max: [1, 70, 1] }])
   assert.equal(body.started.at(-1).args.crop, undefined)
 })
+
+test('a place is written down with its world, put right when said again, and never where she stands herself', async t => {
+  const { body, memory, heard } = await setup(t, { answers: { 牧場: { route: 'direct', ack: '記住了', calls: ['set_waypoint 牧場'] } } })
+  body.world.dim = 'the_nether'
+  body.chat('Player1', '多慧，記住這裡是扭曲森林')
+  await heard(/^記住了，「扭曲森林」在 5, 64, 5/)
+  assert.deepEqual([memory.world.waypoints.扭曲森林.pos, memory.world.waypoints.扭曲森林.dim], [[5, 64, 5], 'the_nether'])
+  body.world.players.Player1 = [8, 64, 8]
+  body.chat('Player1', '多慧，把這裡記成扭曲森林')
+  await heard(/^記住了，「扭曲森林」改成 8, 64, 8/)
+  body.world.players = {}
+  body.said.length = 0
+  body.chat('Player1', '多慧，記住這裡是礦坑', { pos: null })
+  await heard(/我看不到你/)
+  body.said.length = 0
+  body.chat('Player1', '多慧，這邊以後叫牧場', { pos: null })
+  await heard(/我看不到你/)
+  assert.deepEqual(Object.keys(memory.world.waypoints), ['扭曲森林'])
+})

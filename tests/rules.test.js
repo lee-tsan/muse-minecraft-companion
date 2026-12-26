@@ -64,9 +64,10 @@ test('the creature that was named beats the one the model wrote', t => {
   assert.equal(desk.check({ route: 'direct', ack: '好', calls: ['attack cow'] }, { text: '這隻牛好可愛', sender: 'P', memory }).route, 'clarify')
 })
 
-test('remembers facts, but leaves places and requests to the model', () => {
+test('remembers facts and named places, and leaves requests to the model', () => {
   assert.deepEqual(matchRule('記住我不喜歡吃魚'), { rule: 'remember', text: '我不喜歡吃魚' })
-  for (const text of ['記住這裡是農場', '記得幫我拿火把', '你記得家在哪嗎']) assert.equal(rule(text), null, text)
+  for (const [text, name] of [['記住這裡是農場', '農場'], ['把這裡記成農場', '農場'], ['記住這邊是我的家喔', '家'], ['記住這裡是扭曲森林', '扭曲森林']]) assert.deepEqual(matchRule(text), { rule: 'mark_place', name }, text)
+  for (const text of ['記住這裡是哪裡', '記住這裡很危險', '這裡是農場', '記住這裡是保護區', '記得幫我拿火把', '你記得家在哪嗎']) assert.equal(rule(text), null, text)
 })
 
 test('goes to known places without the model', () => {

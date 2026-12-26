@@ -468,6 +468,12 @@ export class Brain {
       case 'remember':
         this.memory.addFact({ text: `${sender} 說：${text}`, pinned: true })
         return this.say('好，我記住了', sender)
+      case 'mark_place': {
+        if (!ctx.speaker?.pos) return this.#whereAreYou(sender)
+        const known = !!this.memory.world.waypoints[name]
+        if (!await this.#markPlace(name, ctx)) return
+        return this.say(`記住了，「${name}」${known ? '改成' : '在'} ${ctx.speaker.pos.map(Math.floor).join(', ')}`, sender)
+      }
       case 'come': return calls('come', { player: sender }, '來了')
       case 'follow': return calls('follow', { player: sender }, '好，我跟著你，你打什麼我就跟著打')
       case 'coords': {
@@ -813,6 +819,8 @@ export class Brain {
     switch (d.route) {
       case 'direct':
         if (await this.#outOfSight(d.calls, ctx)) return
+        // Without seeing the player she would write down where she stands herself
+        if (d.calls.some(c => c.cmd === 'set_waypoint') && !speaker?.pos) return this.#whereAreYou(sender)
         this.say(d.ack || '好', sender)
         return this.#doCalls(d.calls, ctx)
       case 'query': return this.#query(d.queryKey, ctx)
@@ -1022,6 +1030,14 @@ export class Brain {
       },
     })
   }
+  /** She sees the player, so the place is in the world she is in herself. */
+  async #markPlace(name, { sender, speaker }) {
+    const dim = (await this.bridge.state())?.dim
+    const ok = this.memory.setWaypoint(name, speaker.pos, dim)
+    if (!ok) this.say('路點記滿了，這個沒記到', sender)
+    return ok
+  }
+
   #doCalls(calls, ctx, { portalOk = null } = {}) {
     if (calls[0].cmd === 'stop') {
       this.#dropPlans()
@@ -1031,7 +1047,7 @@ export class Brain {
     // Writing down a place needs no body, so it must not interrupt anything
     const deed = calls.filter(c => {
       if (c.cmd !== 'set_waypoint' || !ctx.speaker?.pos) return true
-      if (!this.memory.setWaypoint(c.args.name, ctx.speaker.pos)) this.say('路點記滿了，這個沒記到', ctx.sender)
+      this.#markPlace(c.args.name, ctx).catch(e => this.trace(ctx.traceId, 'bug', { where: 'mark', error: e.stack }))
       return false
     })
     if (!deed.length) return

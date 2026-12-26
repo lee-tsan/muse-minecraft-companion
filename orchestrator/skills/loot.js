@@ -279,7 +279,7 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
     if (here?.dim !== 'the_nether') await travel(c, { dim: 'the_nether' })
     if (known) await travel(c, { pos: known.pos, range: 8 }).catch(lost)
     else c.tell(`到地獄了，我找一下${FOREST}`)
-    const { evidence } = await c.act('explore', { find: 'warped_forest' }, { budget: undefined }).catch(lost)
+    const { evidence } = await c.act('explore', { find: 'warped_forest', radius: 128 }, { budget: undefined }).catch(lost)
     const pos = evidence?.pos?.map(Math.floor)
     if (!pos) return
     await travel(c, { pos, range: 4 }).catch(lost)
