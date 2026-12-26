@@ -125,9 +125,9 @@ export function spotsFor(blocks, store, start, count) {
   const next = ([x, y, z], [, dx, dz]) => [x + dx, y, z + dz]
   const free = p => AIR.test(name(p)) || THIN.test(name(p))
   const floor = p => !free(p) && !NO_FLOOR.test(name(p))
-  const stand = p => free(p) && free(up(p)) && !free(up(p, -1)) && !/^(water|lava|unloaded)$/.test(name(up(p, -1)))
+  const stand = p => free(p) && free(up(p)) && !free(up(p, -1)) && !/^(water|lava|unloaded|barrel)$|chest$/.test(name(up(p, -1)))
 
-  /** Every spot she can walk to. */
+  /** Every spot she can walk to, without climbing over chests. */
   const walkable = from => {
     const seen = new Set([from.join()]), todo = [from]
     while (todo.length) {

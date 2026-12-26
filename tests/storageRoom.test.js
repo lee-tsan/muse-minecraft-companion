@@ -136,3 +136,23 @@ test('after a stop she puts down only what is missing', async () => {
   const ev = await runSkill(w.c, { cmd: 'expand_store', args: {} })
   assert.deepEqual([ev.placed, w.placed.length, w.inv.chest], [4, 4, 5])
 })
+
+test('in 60 random rooms every place stays within reach on foot, without climbing over a chest', () => {
+  for (let k = 0; k < 60; k++) {
+    const w = 6 + k % 9, l = 6 + k % 7
+    const plan = Array.from({ length: l }, (_, z) => Array.from({ length: w }, (_, x) => (!x || !z || x === w - 1 || z === l - 1 || (Math.random() < 0.12 && !(x === 2 && z === 2)) ? '#' : '.')).join(''))
+    const r = room(plan), spots = spotsFor(r.blocks(), r.store, [2, 64, 2], 24)
+    const taken = new Set(spots.filter(s => s.pos[1] === 64).map(s => `${s.pos[0]},${s.pos[2]}`))
+    const walk = blocked => {
+      const seen = new Set(['2,2']), todo = [[2, 2]]
+      for (let p; (p = todo.pop());) for (const [dx, dz] of Object.values(FACE)) {
+        const [x, z] = [p[0] + dx, p[1] + dz], key = `${x},${z}`
+        if (!seen.has(key) && plan[z][x] === '.' && !blocked.has(key)) { seen.add(key); todo.push([x, z]) }
+      }
+      return seen
+    }
+    const now = walk(taken)
+    for (const key of walk(new Set())) assert.ok(now.has(key) || taken.has(key), `${key} is cut off in\n${plan.join('\n')}`)
+    for (const { pos: [x, , z], facing } of spots) assert.ok(now.has(`${x + FACE[facing][0]},${z + FACE[facing][1]}`), `the front of ${x}, ${z} in\n${plan.join('\n')}`)
+  }
+})
