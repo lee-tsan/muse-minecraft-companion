@@ -241,3 +241,28 @@ test('waiting for one that never comes ends, and she tries elsewhere', async () 
   assert.equal((await hunt(w, 1)).gained, 1)
   assert.ok(at.length === 2 && key(at[0]) !== key(at[1]), JSON.stringify(at))
 })
+
+test('an angry one far off keeps her under the roof, one on another floor does not, and no pearl stays behind', async () => {
+  const w = hunter()
+  const act = w.c.act, log = []
+  w.c.calmMs = 200
+  const mob = (y, d) => [{ type: 'enderman', angry: true, pos: [100 + d, y, 100], dist: d }]
+  w.c.act = async (cmd, a, o) => {
+    if (cmd === 'explore') w.seen = mob(77, 5) // on the roof of the hall
+    log.push(cmd)
+    if (cmd === 'attack') {
+      const n = log.filter(x => x === 'attack').length
+      if (n === 2) {
+        setTimeout(() => { w.seen = [] }, 60)
+        throw new ActionError({ code: 'NO_TARGET', action: 'ask_player', evidence: {} })
+      }
+      w.seen = mob(64, 55)
+    }
+    if (cmd === 'pickup') assert.deepEqual(w.seen, [])
+    return act(cmd, a, o)
+  }
+  const t = Date.now()
+  assert.equal((await hunt(w, 1)).gained, 1)
+  assert.ok(Date.now() - t < 1500)
+  assert.deepEqual(log.filter(x => /attack|pickup/.test(x)), ['attack', 'attack', 'pickup'])
+})

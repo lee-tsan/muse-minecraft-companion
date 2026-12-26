@@ -41,6 +41,8 @@ const HOLD_SEC = 30
 const ONE_SEC = 90 // for one of them: an angry one that cannot get to her keeps the body waiting for good
 const CALM_SEC = 45 // they forget after 20 to 40 seconds
 const GATE = 40
+const FLOOR = 6 // blocks up or down: more than that and it stands on another floor
+const level = (e, pos) => !e.pos || !pos || Math.abs(e.pos[1] - pos[1]) <= FLOOR
 const FURTHER = 16 // blocks: less is not worth looking again
 
 /** Eats and waits until she is fit for a fight. Fails when that does not happen: another fight would kill her. */
@@ -238,8 +240,9 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
     c.saveProgress()
     const got = async () => Math.max(0, countOf((await c.state())?.inv, item) - p.had)
     const angry = async () => {
-      const r = await c.ctx.bridge.look('/entities?range=24')
-      return !!r?.ok && r.entities.some(e => e.type === target && e.angry)
+      // An angry one was with her from 58 blocks away within five seconds
+      const [r, now] = [await c.ctx.bridge.look('/entities?range=64'), await c.state()]
+      return !!r?.ok && r.entities.some(e => e.type === target && e.angry && level(e, now?.pos))
     }
 
     // After a stop she goes on under the roof that is there: its stones are not in her bag, and out in the open she would die
@@ -267,11 +270,11 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
           try {
             await c.act('attack', { target, count: 1, weapon: 'melee', hold: true, waitSec: HOLD_SEC }, { timeoutSec: ONE_SEC, brave: true })
             p.killed++
-            p.dry = 0
+            p.drops = true
             c.saveProgress()
             if (await angry()) continue // out there it would have her
             // While she holds her place the body leaves the drops where they fall
-            await c.act('pickup', { pos: center, range: 6 }).catch(e => { if (!nothingHere(e)) throw e })
+            await collect(c, center)
             if (await got() >= count || p.killed >= MAX_KILLS) break
             await c.act('goto', { pos: center, range: 0 })
             await rest(c, { item, got })
@@ -281,6 +284,7 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
             break
           }
         }
+        if (p.drops) await collect(c, center)
         await takeDown(c)
         if (await got() >= count) continue
       }
@@ -293,6 +297,12 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
     await goBack(c)
     if (have < count) throw fail('HUNT_SHORT', { item, target, gained: have, count, killed: p.killed, ...(nether && { nether }), ...(!p.stood && { noSpot: true }), ...(p.left?.length && { left: p.left }) })
     return { item, target, gained: have, killed: p.killed, ...(p.left?.length && { left: p.left }) }
+  }
+
+  async function collect(c, pos) {
+    await c.act('pickup', { pos, range: 6 }).catch(e => { if (!nothingHere(e)) throw e })
+    c.progress.drops = false
+    c.saveProgress()
   }
 
   /** Waits until none of them is after her any more. */
@@ -342,7 +352,7 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
     const r = await c.ctx.bridge.look(`/blocks?from=${at.map((v, i) => v - (i === 1 ? BELOW : LOOK))}&to=${at.map((v, i) => v + (i === 1 ? BELOW : LOOK))}&states=1`)
     if (!r?.ok) throw fail('BODY_OFFLINE')
     const seen = await c.ctx.bridge.look('/entities?range=64')
-    const mobs = (seen?.ok ? seen.entities : []).filter(e => e.type === target && e.pos).sort((a, b) => a.dist - b.dist).map(e => e.pos)
+    const mobs = (seen?.ok ? seen.entities : []).filter(e => e.type === target && e.pos && level(e, at)).sort((a, b) => a.dist - b.dist).map(e => e.pos)
     return { at, blocks: r, mobs }
   }
 
