@@ -75,6 +75,8 @@ const TABLE = {
   NOTHING_THERE: ['ask_player', false, e => (e?.dim ? `你是在${DIM_LABEL[e.dim] ?? '別的地方'}死掉的，東西在 ${e.pos?.map(Math.floor).join(', ') ?? '那裡'}，要先過去` : '那裡地上沒有東西了，可能已經消失了')],
   NOT_FOUND: ['ask_player', false, e => `我繞了 ${e?.waypoints ?? 0} 個點${e?.farthest != null ? `、最遠走到 ${Math.round(e.farthest)} 格外` : ''}，都沒看到${e?.label ?? '要找的地方'}`],
   WRONG_DIM: ['ask_player', false, e => `${e?.label ?? '那個'}在${DIM_LABEL[e?.need] ?? '別的維度'}，要先去${DIM_LABEL[e?.need] ?? '那裡'}`],
+  NO_STORE: ['ask_player', false, '我還不知道倉庫在哪。你站在倉庫裡跟我說「這裡是倉庫」，我就記住'],
+  STORE_EMPTY: ['ask_player', false, '倉庫的範圍裡沒有箱子或木桶'],
   FEW_CHESTS: ['ask_player', false, '附近不到兩個箱子或木桶，沒什麼好整理的'],
   GEAR_UNSUPPORTED: ['ask_player', false, '這個我還不會，要等我的身體更新'],
   NO_BONE_MEAL: ['prereq', false, '我身上和箱子裡都沒有骨粉，也沒有骨頭可以做。打骷髏會掉骨頭'],

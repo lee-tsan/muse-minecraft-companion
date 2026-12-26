@@ -4,6 +4,7 @@
   { "cmd": "tunnel", "desc": "從面前那格起挖一條直通道，暗處自己插火把。dir 不給就是她面向的方向；width 1 到 5（她在中間），height 2 到 5。碰到人蓋的方塊或箱子時，她會在遊戲裡先問玩家", "args": { "dir": { "type": "facing" }, "length": { "type": "count", "max": 128 }, "width": { "type": "count", "max": 5 }, "height": { "type": "count", "max": 5 } } },
   { "cmd": "clear_area", "desc": "把 from 到 to 的方框挖空，最多 16384 格，撿起掉落物。方框裡有人蓋的方塊或箱子時，她會在遊戲裡先問玩家，不用放進計畫", "args": { "from": { "type": "pos", "required": true }, "to": { "type": "pos", "required": true } } },
   { "cmd": "sort_chests", "desc": "把 pos（不給就是她腳下）附近 range 格內、上下 4 格的箱子和木桶整理好，每種東西歸到原本放最多的那個；她身上的東西不動", "args": { "pos": { "type": "pos" }, "range": { "type": "count", "max": 16 } } },
+  { "cmd": "sort_store", "desc": "把玩家標記過的倉庫整個分類：礦物、食物、木材等各放各的箱子，她自己走過去。沒標記過回 NO_STORE", "args": {} },
   { "cmd": "craft", "desc": "合成，材料要先在背包裡", "args": { "item": { "type": "item", "required": true }, "count": { "type": "count", "max": 640 } } },
   { "cmd": "equip", "desc": "拿在手上或穿上", "args": { "item": { "type": "item", "required": true } } },
   { "cmd": "use_item", "desc": "使用物品，可指定對著哪個方塊", "args": { "item": { "type": "item", "required": true }, "pos": { "type": "pos" } } },

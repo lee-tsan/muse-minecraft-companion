@@ -2,6 +2,7 @@
 // It can also misbehave on purpose: lose answers, cut the event stream, or restart.
 import http from 'node:http'
 import { SMELT, recipeOf, countOf, idsOf } from '../orchestrator/items.js'
+import { slotsOf, stackOf } from '../orchestrator/storage.js'
 
 const err = (code, action = 'abort', evidence) => ({ code, action, retryable: action === 'retry', msg: code, evidence })
 const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
@@ -63,8 +64,8 @@ export class FakeBody {
   }
 
   /** `half` is the other half of a large chest. It is always reported as `pos`. */
-  addChest(pos, items, { name = 'chest', size = 1728, half } = {}) {
-    this.world.chests[pos.join()] = { pos, name, items: { ...items }, size }
+  addChest(pos, items, { name = 'chest', size = 1728, half, slots } = {}) {
+    this.world.chests[pos.join()] = { pos, name, items: { ...items }, size, slots }
     if (half) this.world.chests[half.join()] = this.world.chests[pos.join()]
   }
 
@@ -274,6 +275,11 @@ const add = (bag, id, n) => {
   if (!bag[id]) delete bag[id]
 }
 const view = c => ({ pos: c.pos, name: c.name, items: { ...c.items }, full: countAll(c.items) >= c.size })
+/** How many more of this go into so many slots */
+const fits = (bag, id, slots) => {
+  const rest = (bag[id] ?? 0) % stackOf(id)
+  return Math.max(0, (slots - slotsOf(bag)) * stackOf(id) + (rest ? stackOf(id) - rest : 0))
+}
 const countAll = items => Object.values(items).reduce((a, b) => a + b, 0)
 const missing = (item, count) => ({ err: err('MISSING_MATERIAL', 'prereq', { need: [{ item, count }] }) })
 
@@ -485,14 +491,18 @@ const WORK = {
     if (n < 2) return undefined
     const wanted = a.count ?? Infinity
     let left = wanted
+    let full = false
     for (const id of a.items) {
-      const k = Math.min(left, c.items[id] ?? 0)
+      const want = Math.min(left, c.items[id] ?? 0)
+      const k = Math.min(want, w.bagSlots ? fits(w.inv, id, w.bagSlots) : Infinity) // world.bagSlots: the size of her bag
+      full ||= k < want
       if (!k) continue
       add(c.items, id, -k)
       add(w.inv, id, k)
       left -= k
     }
     w.pos = c.pos
+    if (full) return { err: err('INV_FULL', 'prereq', { container: view(c) }) }
     if (left === wanted) return { err: err('MISSING_MATERIAL', 'prereq', { need: [{ item: a.items[0], count: a.count ?? 1 }], container: view(c) }) }
     return { evidence: { gained: a.items.reduce((n, id) => n + (w.inv[id] ?? 0), 0), container: view(c) } }
   },
@@ -500,17 +510,19 @@ const WORK = {
     const c = w.chests[a.pos.join()]
     if (!c) return { err: err('NO_CHEST', 'ask_player') }
     if (n < 2) return undefined
-    let left = Math.min(a.count, c.size - countAll(c.items))
+    let left = Math.min(a.count, c.size - countAll(c.items)), full = false
     const room = left
     for (const id of a.items) {
-      const k = Math.min(left, w.inv[id] ?? 0)
+      const want = Math.min(left, w.inv[id] ?? 0)
+      const k = Math.min(want, c.slots ? fits(c.items, id, c.slots) : Infinity)
+      full ||= k < want
       if (!k) continue
       add(w.inv, id, -k)
       add(c.items, id, k)
       left -= k
     }
     w.pos = c.pos
-    return room < a.count ? { err: err('CHEST_FULL', 'ask_player', { container: view(c) }) } : { evidence: { stored: room - left, container: view(c) } }
+    return room < a.count || full ? { err: err('CHEST_FULL', 'ask_player', { container: view(c) }) } : { evidence: { stored: room - left, container: view(c) } }
   },
   give_item(w, a) {
     add(w.inv, a.item, -a.count)

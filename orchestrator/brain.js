@@ -17,6 +17,7 @@ import { LlmError } from './llmClient.js'
 import { PlanTask } from './planRunner.js'
 import { Secretary } from './secretary.js'
 import { buildingAround } from './building.js'
+import { NEAR, boxAround, chestsIn, inStore, storeBox } from './storage.js'
 import { SkillContext, describeCall, reportCall, runSkill } from './skills/index.js'
 import { newId } from './tracer.js'
 
@@ -396,7 +397,7 @@ export class Brain {
       .catch(err => this.trace(traceId, 'bug', { where: 'think', error: err.stack }))
   }
 
-  async #onRule({ rule, text, name, nums, toMe, size, minutes, item, count, building, target, that, weapon, person, crop, dim, fly, ok, boat, dir, length, width, height, from, to, torch, outside, animal, pairs, sec, range, mine, here, find, again, radius, kind, option, theirs, autoPotion, autoTotem }, ctx) {
+  async #onRule({ rule, text, name, nums, toMe, size, minutes, item, count, building, target, that, weapon, person, crop, dim, fly, ok, boat, dir, length, width, height, from, to, torch, outside, animal, pairs, sec, range, mine, here, find, again, radius, kind, option, theirs, autoPotion, autoTotem, one }, ctx) {
     const { sender } = ctx
     const { arbiter } = this
     // "…，不要坐船" holds for every walk from now on
@@ -528,6 +529,20 @@ export class Brain {
         } else this.say('好，我去清', sender)
         return this.#doCalls([{ cmd: 'clear_area', args: box }], ctx)
       }
+      case 'store_mark': return this.#markStore(ctx, size)
+      case 'store_forget': {
+        const had = this.memory.depot
+        this.memory.setDepot(null)
+        return this.say(had ? '好，倉庫的標記取消了' : '我本來就沒記倉庫在哪', sender)
+      }
+      case 'store_move': return this.#offerMove(ctx, one)
+      case 'store_sort':
+        if (this.memory.depot) {
+          this.say('好，我去把倉庫分類好', sender)
+          return this.#doCalls([{ cmd: 'sort_store', args: {} }], ctx)
+        }
+        // No store room was named: the chests around the player, as before
+        return this.#onRule({ rule: 'sort' }, ctx)
       case 'sort': {
         if (!canChores()) return this.say('整理箱子我還不會，要等我的身體更新', sender)
         const pos = ctx.speaker?.pos?.map(Math.floor)
@@ -680,6 +695,46 @@ export class Brain {
         return this.say(list.length ? `保護區有 ${list.length} 個：${list.map(a => `${a.name}（${a.min[0]}, ${a.min[2]} 到 ${a.max[0]}, ${a.max[2]}）`).join('、')}` : '現在沒有保護區', sender)
       }
     }
+  }
+
+  /** "這裡是倉庫": the building around the player, or the room when none can be made out. */
+  async #markStore({ sender, speaker }, size) {
+    if (!speaker?.pos) return this.#whereAreYou(sender)
+    const at = speaker.pos.map(Math.floor)
+    const box = storeBox(at, size, size ? null : await buildingAround(this.bridge, at))
+    const dim = (await this.bridge.state())?.dim
+    this.memory.setDepot({ ...box, pos: at, dim })
+    this.memory.setWaypoint('倉庫', at, dim)
+    const found = await chestsIn(this.bridge, box)
+    const { min, max } = box
+    return this.say(`好，記住倉庫了，範圍是 ${min[0]}, ${min[2]} 到 ${max[0]}, ${max[2]}，裡面${found?.chests.length ? `有 ${found.chests.length} 個箱子` : '還沒看到箱子'}。範圍不對的話說「這裡是倉庫 8 格」`, sender)
+  }
+
+  /** "把這些箱子搬到倉庫": she says which ones she means, and only goes after a yes. */
+  async #offerMove(ctx, one) {
+    const { sender, speaker } = ctx
+    const store = this.memory.depot
+    if (!store) return this.say(explain({ code: 'NO_STORE' }), sender)
+    if (!speaker?.pos) return this.#whereAreYou(sender)
+    const seen = await chestsIn(this.bridge, boxAround(speaker.pos, NEAR))
+    if (!seen) return this.say(explain({ code: 'BODY_OFFLINE' }), sender)
+    const near = seen.chests.filter(x => dist(x.pos, speaker.pos) <= NEAR + 1).sort((a, b) => dist(a.pos, speaker.pos) - dist(b.pos, speaker.pos))
+    const dim = (await this.bridge.state())?.dim
+    let picked = near.filter(x => (store.dim && dim && store.dim !== dim) || !inStore(x.pos, store))
+    if (!picked.length) return this.say(near.length ? '你旁邊的箱子本來就在倉庫裡' : `你旁邊 ${NEAR} 格內沒有箱子或木桶`, sender)
+    if (one && picked.length > 1) {
+      const look = speaker.lookBlock?.pos
+      picked = picked.filter(x => look && [x.pos, x.half].some(p => p && dist(p, look) === 0))
+      if (!picked.length) return this.say('你要搬哪一個？看著那個箱子再說一次', sender)
+    }
+    const names = picked.slice(0, 6).map(x => x.pos.join(', ')).join('；')
+    this.#ask(sender, `你說的是這 ${picked.length} 個箱子嗎？${names}${picked.length > 6 ? ' 等' : ''}。說「好」我就把裡面的東西都搬到倉庫分類`, {
+      yes: () => {
+        this.say('好，我開始搬', sender)
+        this.#doCalls([{ cmd: 'move_to_store', args: { from: picked.map(x => x.pos) } }], ctx)
+      },
+      no: () => this.say('好，不搬。只要搬一個的話，看著它說「把這個箱子搬到倉庫」', sender),
+    })
   }
 
   async #think(ctx, epoch) {

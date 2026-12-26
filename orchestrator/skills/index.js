@@ -10,6 +10,7 @@ import { WORK, lifeChange } from '../villagers.js'
 import { mobLabel } from '../mobs.js'
 import { FOOD, STRUCTURE_LABEL } from '../life.js'
 import { enchantText } from '../gear.js'
+import { storageSkills } from './storage.js'
 
 const OBTAIN_SEC = 25
 const OBTAIN_RANGE = 16
@@ -589,6 +590,8 @@ skills.sort_chests = async (c, a) => {
   }
 }
 
+Object.assign(skills, storageSkills({ useChest, walk }))
+
 /** From protocol 6 on: animals, fishing, standing guard, picking things up and looking for structures. */
 const life = c => (c.ctx.bridge?.protocol ?? 1) >= 6
 const recode = (e, code, evidence = e.err?.evidence) => new ActionError({ ...e.err, ...fail(code, evidence).err }, e)
@@ -863,7 +866,7 @@ export async function runSkill(c, { cmd, args }, { retries = 2, delayMs = 500, o
   }
 }
 
-const LABEL = { follow: '跟隨', guard: '護衛', attack: '打', come: '過去找你', go_waypoint: '去', set_waypoint: '記地點', give_item: '拿給你', harvest: '收成', plant: '種', store: '放進箱子', take: '從箱子拿', gather: '採', obtain: '準備', smelt: '燒', sleep: '睡覺', eat: '吃東西', goto: '走過去', craft: '合成', equip: '換裝備', use_item: '使用', dig_block: '挖方塊', place_block: '放方塊', build_schematic: '照圖蓋', villager_talk: '跟村民聊天', villager_answer: '回答村民', villager_command: '請村民做事', villager_gift: '送村民', register_building: '登記房子', build_portal: '蓋地獄門', fly: '飛過去', tunnel: '挖隧道', clear_area: '清空那塊地', sort_chests: '整理箱子', breed: '餵動物', shear: '剪羊毛', milk: '擠奶', fish: '釣魚', stand_guard: '站崗', pickup: '撿東西', explore: '找地方', bone_meal: '用骨粉催熟', enchant: '附魔' }
+const LABEL = { follow: '跟隨', guard: '護衛', attack: '打', come: '過去找你', go_waypoint: '去', set_waypoint: '記地點', give_item: '拿給你', harvest: '收成', plant: '種', store: '放進箱子', take: '從箱子拿', gather: '採', obtain: '準備', smelt: '燒', sleep: '睡覺', eat: '吃東西', goto: '走過去', craft: '合成', equip: '換裝備', use_item: '使用', dig_block: '挖方塊', place_block: '放方塊', build_schematic: '照圖蓋', villager_talk: '跟村民聊天', villager_answer: '回答村民', villager_command: '請村民做事', villager_gift: '送村民', register_building: '登記房子', build_portal: '蓋地獄門', fly: '飛過去', tunnel: '挖隧道', clear_area: '清空那塊地', sort_chests: '整理箱子', sort_store: '整理倉庫', move_to_store: '把箱子搬到倉庫', breed: '餵動物', shear: '剪羊毛', milk: '擠奶', fish: '釣魚', stand_guard: '站崗', pickup: '撿東西', explore: '找地方', bone_meal: '用骨粉催熟', enchant: '附魔' }
 
 /** "從箱子拿 火把 10 個", for talking to the player. */
 export function describeCall({ cmd, args = {} }) {
@@ -877,6 +880,24 @@ const sum = bag => Object.values(bag ?? {}).reduce((s, x) => s + x, 0)
 const things = (bag, top = 4) => {
   const all = Object.entries(bag ?? {}).filter(([, x]) => x > 0).sort((a, b) => b[1] - a[1])
   return all.slice(0, top).map(([k, x]) => `${itemLabel(k)} ${x} 個`).join('、') + (all.length > top ? ` 等 ${all.length} 樣` : '')
+}
+
+/** Where each kind of thing is now, and what did not work out. */
+function reportStore(cmd, ev) {
+  if (ev?.empty) return '那些箱子是空的，沒有東西要搬'
+  const where = Object.entries(ev?.places ?? {}).slice(0, 5).map(([k, p]) => `${k}在 ${p[0].join(', ')}`).join('；')
+  const did = cmd === 'sort_store'
+    ? ev?.moved ? `倉庫整理好了，${ev.chests} 個箱子之間搬了 ${ev.moved} 個東西` : '倉庫本來就分類好了'
+    : `搬好了，${ev?.moved ?? 0} 個東西放進倉庫了`
+  const trouble = [
+    (ev?.full || ev?.short) && '倉庫的箱子不夠放，要再多幾個箱子',
+    ev?.full && '放不下的我放回原來的箱子了',
+    ev?.stay && `有 ${ev.stay} 樣還沒歸位`,
+    sum(ev?.left) && `我身上還有 ${things(ev.left)}放不下`,
+    ev?.kept?.length && `${ev.kept.slice(0, 3).map(itemLabel).join('、')}我沒動，怕跟我自己的弄混`,
+    ev?.skipped?.length && `有 ${ev.skipped.length} 個箱子打不開或走不到`,
+  ].filter(Boolean)
+  return `${did}${where ? `。${where}` : ''}${trouble.length ? `。不過${trouble.join('，')}` : ''}`
 }
 
 /** What to say when a short errand is done. Null when there is nothing worth saying. */
@@ -911,6 +932,8 @@ export function reportCall({ cmd }, ev) {
       const moved = Object.values(ev?.moved ?? {}).reduce((s, x) => s + x, 0)
       return `${moved ? `整理好了，${ev.chests} 個箱子之間搬了 ${moved} 個東西` : `${ev?.chests ?? 0} 個箱子本來就整理好了`}${ev?.skipped?.length ? `；有些沒動：${ev.skipped.slice(0, 2).join('、')}` : ''}`
     }
+    case 'sort_store':
+    case 'move_to_store': return reportStore(cmd, ev)
     case 'breed': {
       const who = mobLabel(ev?.animal)
       const busy = (ev?.skipped ?? []).filter(s => s.why === 'not_ready').length
