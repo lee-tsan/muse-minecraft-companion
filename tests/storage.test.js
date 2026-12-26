@@ -10,6 +10,7 @@ import { L2Mailbox } from '../orchestrator/l2Mailbox.js'
 import { matchRule } from '../orchestrator/l0Rules.js'
 import { Memory } from '../orchestrator/memory.js'
 import { assign, chestsIn, kindOf, slotsOf, stackOf, storeBox } from '../orchestrator/storage.js'
+import { reportCall } from '../orchestrator/skills/index.js'
 import { Tracer } from '../orchestrator/tracer.js'
 import { FakeBody } from './fakeBody.js'
 import { tempDir, until } from './helpers.js'
@@ -317,4 +318,9 @@ test('expanding: only inside the marked room, and building outward waits for a y
   body.chat('Player1', '多慧，這裡也是倉庫')
   await until(() => memory.depot.also)
   assert.deepEqual([memory.depot.min[0], memory.depot.max[0], memory.depot.pos[0], memory.depot.also], [92, 123, 100, [[115, 64, 100]]])
+})
+
+test('where things are: every kind is told, those in one chest together', () => {
+  assert.equal(reportCall({ cmd: 'sort_store' }, { chests: 2, moved: 9, places: { 礦物: [[1, 64, 1]], 食物: [[3, 64, 1], [1, 64, 1]], 木材: [[3, 64, 1]] } }),
+    '倉庫整理好了，2 個箱子之間搬了 9 個東西。礦物在 1, 64, 1；食物、木材在 3, 64, 1')
 })

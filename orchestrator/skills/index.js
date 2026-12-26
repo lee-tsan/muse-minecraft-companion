@@ -896,7 +896,9 @@ const things = (bag, top = 4) => {
 /** Where each kind of thing is now, and what did not work out. */
 function reportStore(cmd, ev) {
   if (ev?.empty) return '那些箱子是空的，沒有東西要搬'
-  const where = Object.entries(ev?.places ?? {}).slice(0, 5).map(([k, p]) => `${k}在 ${p[0].join(', ')}`).join('；')
+  const by = new Map() // kinds that share a chest are told together
+  for (const [k, [p]] of Object.entries(ev?.places ?? {})) by.set(p.join(', '), [...(by.get(p.join(', ')) ?? []), k])
+  const where = [...by].map(([p, kinds]) => `${kinds.join('、')}在 ${p}`).join('；')
   const did = cmd === 'sort_store'
     ? ev?.moved ? `倉庫整理好了，${ev.chests} 個箱子之間搬了 ${ev.moved} 個東西` : '倉庫本來就分類好了'
     : `搬好了，${ev?.moved ?? 0} 個東西放進倉庫了`
