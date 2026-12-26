@@ -23,8 +23,8 @@ export class LlmClient {
   }
 
   /** Returns { data, ms, tokensIn, tokensOut }. Throws LlmError when the model is away, slow or talks nonsense. */
-  async chatJson({ system, user, schema, maxTokens = 250, temperature = 0.1 }) {
-    const { provider, baseUrl, model, apiKey, numCtx, keepAlive, think, timeoutMs } = this.cfg
+  async chatJson({ system, user, schema, maxTokens = 250, temperature = 0.1, timeoutMs = this.cfg.timeoutMs }) {
+    const { provider, baseUrl, model, apiKey, numCtx, keepAlive, think } = this.cfg
     const messages = [{ role: 'system', content: system }, { role: 'user', content: user }]
     const ollama = provider === 'ollama'
     const body = ollama

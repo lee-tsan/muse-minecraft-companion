@@ -2,6 +2,8 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { AppLink } from './appLink.js'
+import { Awareness } from './awareness.js'
+import { Journal } from './journal.js'
 import { Arbiter } from './arbiter.js'
 import { Brain } from './brain.js'
 import { BridgeClient } from './bridgeClient.js'
@@ -50,11 +52,12 @@ async function main() {
   const jars = [...findJars(cfg.schematicsDir), ...(serverMods && existsSync(serverMods) ? readdirSync(serverMods).filter(f => f.endsWith('.jar')).map(f => path.join(serverMods, f)) : [])].filter(f => /mca-/.test(path.basename(f)))
   const gifts = new GiftBook({ rules: new GiftRules(loadGiftTypes(jars)), ask: rcon && (cmds => ask(rcon, cmds, { timeoutMs: 10000 })), memory })
   trace('gifts', { ready: gifts.ready, rcon: Boolean(rcon), types: gifts.rules.types.length, jars: jars.length })
-  // Two questions the brain may put to the server itself, both only reading
-  const READ_ONLY = /^(gamerule keepInventory|data get entity \w{1,16} LastDeathLocation)$/
+  // Three questions the brain may put to the server itself, all only reading
+  const READ_ONLY = /^(gamerule keepInventory|time query daytime|data get entity \w{1,16} LastDeathLocation)$/
   const serverAsk = rcon && (cmds => (cmds.every(c => READ_ONLY.test(c)) ? ask(rcon, cmds, { timeoutMs: 5000 }) : Promise.reject(new Error('not a read-only question'))))
   // The 4B model must not rewrite the long-term memory
-  brain = new Brain({ cfg, bridge, arbiter, memory, desk, mailbox, caps, tracer, reflexCfg: readReflexCfg(cfg.dataDir), locator: rconLocator(rcon, { trace }), gifts, serverAsk, canCompact: cfg.l2.mode !== 'local_think' })
+  brain = new Brain({ cfg, bridge, arbiter, memory, desk, mailbox, caps, tracer, reflexCfg: readReflexCfg(cfg.dataDir), locator: rconLocator(rcon, { trace }), gifts, serverAsk, canCompact: cfg.l2.mode !== 'local_think',
+    journal: new Journal({ dir: cfg.dataDir, worldId: cfg.worldId }), awareness: new Awareness({ bridge, serverAsk }), voiceLlm: cfg.voice ? new LlmClient(cfg.l1) : null })
 
   if (cfg.l2.mode === 'mailbox') {
     mailbox.app = new AppLink({ brain, caps: caps.l2, tracer, schematicsDir: cfg.schematicsDir })
@@ -65,12 +68,15 @@ async function main() {
   } else {
     startWorker({ mailbox, llm: new LlmClient(cfg.l2.llm), jobTypes: cfg.l2.mode === 'local_think' ? ['talk', 'plan_action', 'secretary_qa'] : undefined, trace })
   }
-  const timer = setInterval(() => brain.housekeeping(), 60000)
+  const failed = where => e => trace('bug', { where, error: e.stack })
+  const timers = [setInterval(() => brain.housekeeping(), 60000)]
+  if (cfg.lookSec) timers.push(setInterval(() => brain.lookAround().catch(failed('look')), cfg.lookSec * 1000))
+  if (cfg.ponderSec) timers.push(setInterval(() => brain.ponder().catch(failed('ponder')), cfg.ponderSec * 1000))
   bridge.start()
   desk.warmUp().then(() => trace('l1_ready', { model: cfg.l1.model }), e => trace('l1_error', { error: e.message }))
 
   const stop = async () => {
-    clearInterval(timer)
+    timers.forEach(clearInterval)
     bridge.stop()
     memory.flush()
     await Promise.race([Promise.all([mailbox.close(), tracer.flush()]), new Promise(resolve => setTimeout(resolve, 2000))])

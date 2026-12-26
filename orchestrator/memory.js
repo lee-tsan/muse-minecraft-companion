@@ -264,7 +264,7 @@ export class Memory {
 }
 
 /** Search terms: item words, latin words, and pairs of Chinese characters. */
-function terms(text) {
+export function terms(text) {
   const out = new Set(findItems(text).map(i => i.item))
   for (const w of text.toLowerCase().match(/[a-z0-9_]{2,}/g) ?? []) out.add(w)
   for (const run of text.match(/[\u4e00-\u9fff]+/g) ?? []) for (let i = 0; i + 1 < run.length; i++) out.add(run.slice(i, i + 2))

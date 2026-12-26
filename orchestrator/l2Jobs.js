@@ -79,6 +79,9 @@ export const appTemplate = () => {
   return { request_id: '每張計畫取一個新的代號；沒收到回覆時用同一個代號重送', when: 'now 或 later（排在手上的事後面）', plan }
 }
 
+/** What she did lately and what is around her, if she keeps a diary and looks around. */
+const lately = around => ({ ...(around?.deeds?.length && { recent_deeds: around.deeds }), ...(around?.now && { around_now: around.now }), ...(around?.happened?.length && { just_happened: around.happened }) })
+
 /** Everything L2 may know about the world, from the books and the body. */
 export function snapshot({ memory, state, now = Date.now() }) {
   const s = state ?? {}
@@ -89,33 +92,34 @@ export function snapshot({ memory, state, now = Date.now() }) {
   }
 }
 
-export function planJob({ requestId, goalText, requester, botId, worldId, caps, memory, state, failure, now = Date.now() }) {
+export function planJob({ requestId, goalText, requester, botId, worldId, caps, memory, state, failure, around, now = Date.now() }) {
   return {
     request_id: requestId, job_type: 'plan_action', botId, worldId, instructions: planGuide(caps),
     goal_text: goalText, requester, snapshot: snapshot({ memory, state, now }),
     recent_chat: memory.chat, facts: memory.recall(goalText, state?.pos).map(e => e.text),
+    ...lately(around),
     ...(failure && { previous_attempt: failure }),
     result_template: planTemplate(requestId, now + PLAN_LIFETIME_MS),
   }
 }
 
 /** Everything a player says to her by the name that means "ask Muse": an order, a question or just talk. */
-export function talkJob({ requestId, text, requester, speaker, botId, worldId, caps, memory, state, doing, now = Date.now() }) {
+export function talkJob({ requestId, text, requester, speaker, botId, worldId, caps, memory, state, doing, around, now = Date.now() }) {
   return {
     request_id: requestId, job_type: 'talk', botId, worldId,
     instructions: `${planGuide(caps).replace('請把 goal_text 變成一份多步計畫。', '玩家對多慧說了 goal_text。判斷他要什麼，然後二選一：\n- 要她做事：填 plan，reply 留 null。一步就能做完的事，計畫就只寫一步。\n- 問問題、閒聊，或話不清楚需要反問：填 reply，plan 留 null。數字要從 snapshot 算出來。\n「這裡、那個、這箱子」看 speaker 的位置、看著的方塊和旁邊的容器。')}
 - reply 用多慧的口氣，繁體中文，一行，100 字以內`,
     goal_text: text, requester, speaker: speaker ?? null, doing_now: doing ?? null, snapshot: snapshot({ memory, state, now }),
-    recent_chat: memory.chat, facts: memory.recall(text, state?.pos).map(e => e.text),
+    recent_chat: memory.chat, facts: memory.recall(text, state?.pos).map(e => e.text), ...lately(around),
     result_template: { reply: null, plan: planTemplate(requestId, now + PLAN_LIFETIME_MS) },
   }
 }
 
-export function questionJob({ requestId, question, requester, botId, worldId, memory, state, now = Date.now() }) {
+export function questionJob({ requestId, question, requester, botId, worldId, memory, state, around, now = Date.now() }) {
   return {
     request_id: requestId, job_type: 'secretary_qa', botId, worldId,
     instructions: `${COMMON}\n回答 question。數字要從 snapshot 算出來，算不出來就說不知道。用多慧的口氣，繁體中文，100 字以內，一行。`,
-    question, requester, snapshot: snapshot({ memory, state, now }), recent_chat: memory.chat, facts: memory.recall(question, state?.pos).map(e => e.text),
+    question, requester, snapshot: snapshot({ memory, state, now }), recent_chat: memory.chat, facts: memory.recall(question, state?.pos).map(e => e.text), ...lately(around),
     result_template: { answer: '…' },
   }
 }

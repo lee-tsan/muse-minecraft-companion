@@ -1,0 +1,179 @@
+// Finding her own words, the diary, and looking around by herself.
+import assert from 'node:assert/strict'
+import { appendFileSync } from 'node:fs'
+import path from 'node:path'
+import { test } from 'node:test'
+import { Arbiter } from '../orchestrator/arbiter.js'
+import { Awareness } from '../orchestrator/awareness.js'
+import { Brain } from '../orchestrator/brain.js'
+import { BridgeClient } from '../orchestrator/bridgeClient.js'
+import { loadCapabilities } from '../orchestrator/capabilities/index.js'
+import { Journal } from '../orchestrator/journal.js'
+import { FrontDesk } from '../orchestrator/l1Frontdesk.js'
+import { L2Mailbox } from '../orchestrator/l2Mailbox.js'
+import { Memory } from '../orchestrator/memory.js'
+import { Tracer } from '../orchestrator/tracer.js'
+import { keepsFacts } from '../orchestrator/voice.js'
+import { FakeBody } from './fakeBody.js'
+import { tempDir, until, wait } from './helpers.js'
+
+/** `speak(user)` plays the model that finds the words. It may return an object, throw, or take its time. */
+async function setup(t, { speak, cfg = {} }) {
+  const body = await new FakeBody({ protocol: 6 }).listen()
+  const bridge = new BridgeClient({ host: '127.0.0.1', port: body.port, token: body.token, retryDelaysMs: [10, 20], reconnectMs: [10, 50], checkMs: 100 })
+  const caps = loadCapabilities('vanilla')
+  const asked = []
+  const voiceLlm = { chatJson: async ({ user }) => {
+    asked.push(user)
+    return { data: await speak(user), ms: 0 }
+  } }
+  const deskLlm = { chatJson: async () => ({ data: { route: 'chat', ack: '嗯嗯', calls: [] }, ms: 0 }) }
+  const traces = []
+  const tracer = new Tracer(null)
+  tracer.log = (id, stage, data) => traces.push({ stage, ...data })
+  const dir = tempDir(t)
+  const memory = new Memory({ dir, botId: 'dahye', worldId: 'w', bodyPack: 'vanilla' })
+  const arbiter = new Arbiter({ bridge, baseRetryMs: 10 })
+  const mailbox = new L2Mailbox({ token: 'mailbox-token-for-tests', validate: () => ({ ok: true }) })
+  const journal = new Journal({ dir, worldId: 'w' })
+  const awareness = new Awareness({ bridge })
+  const brain = new Brain({ cfg: { wakeNames: ['多慧'], botId: 'dahye', worldId: 'w', owner: 'Player1', ...cfg }, bridge, arbiter, memory, desk: new FrontDesk({ llm: deskLlm, caps: caps.l1 }), mailbox, caps, tracer, retryDelayMs: 5, journal, awareness, voiceLlm })
+  t.after(async () => {
+    memory.flush()
+    bridge.stop()
+    await mailbox.close()
+    await body.close()
+    assert.deepEqual(traces.filter(x => x.stage === 'bug').map(x => x.error), [])
+  })
+  bridge.start()
+  await until(() => !arbiter.offline && bridge.protocol === 6)
+  const heard = re => until(() => body.said.find(s => re.test(s)), 3000, `someone to say ${re}; said: ${body.said.join(' | ')}`)
+  return { body, brain, heard, journal, awareness, asked, arbiter }
+}
+
+test('a reworded line keeps numbers, items, names, refusals and questions', () => {
+  assert.ok(keepsFacts('好，我去弄 5 個火把給你', '收到，5 個火把等我一下'))
+  assert.ok(!keepsFacts('好，我去弄 5 個火把給你', '收到，火把等我一下')) // the number is gone
+  assert.ok(!keepsFacts('好，我去弄 5 個火把給你', '收到，6 個火把等我一下'))
+  assert.ok(!keepsFacts('好，我去弄 5 個火把給你', '收到，5 個鐵錠等我一下'))
+  assert.ok(!keepsFacts('我沒有鐵鎬', '我有鐵鎬喔'))
+  assert.ok(!keepsFacts('好，我去「礦坑」', '好，出發囉'))
+  assert.ok(!keepsFacts('要往哪邊挖？', '往那邊挖'))
+  assert.ok(!keepsFacts('好了', '这个好了'))
+  assert.ok(!keepsFacts('好了', ''))
+})
+
+test('small talk is a call of its own that knows what is around her', async t => {
+  const { body, brain, heard, asked } = await setup(t, { speak: () => ({ say: '有你在就不無聊啊' }) })
+  body.world.mobs = [{ id: 1, uuid: 'a', type: 'player', name: 'Player1', dist: 3, hp: 20 }, { id: 2, uuid: 'b', type: 'cow', name: 'Cow', dist: 5, hp: 10 }]
+  await brain.lookAround()
+  body.chat('Player1', '多慧你會不會覺得無聊')
+  await heard(/有你在就不無聊啊/)
+  assert.match(asked[0], /旁邊的玩家：Player1/)
+  assert.match(asked[0], /牛 1 隻/)
+})
+
+test('when the model fails or promises work, the plain line is used', async t => {
+  let n = 0
+  const { body, heard } = await setup(t, { speak: () => {
+    if (n++) return { say: '我馬上去幫你挖鑽石！' }
+    throw new Error('away')
+  } })
+  body.chat('Player1', '多慧你會不會覺得無聊')
+  await heard(/嗯嗯/)
+  body.said.length = 0
+  body.chat('Player1', '多慧你喜歡什麼')
+  await heard(/嗯嗯/)
+})
+
+test('what must be said at once does not wait, and lines keep their order', async t => {
+  let free
+  const { body, brain, heard } = await setup(t, { speak: () => new Promise(resolve => { free = resolve }) })
+  brain.sayFreely('木頭放好了', 'Player1')
+  brain.say('小心，有苦力怕', 'Player1')
+  await heard(/苦力怕/)
+  assert.deepEqual(body.said, ['木頭放好了', '小心，有苦力怕'])
+  free({ say: '木頭都放好囉' })
+  await wait(50)
+  assert.equal(body.said.length, 2) // not said twice
+})
+
+test('"stop" drops what was waiting to be said', async t => {
+  let free
+  const { body, brain, heard } = await setup(t, { speak: () => new Promise(resolve => { free = resolve }) })
+  brain.sayFreely('木頭放好了', 'Player1')
+  body.chat('Player1', '多慧停')
+  await heard(/./)
+  free({ say: '木頭都放好囉' })
+  await wait(50)
+  assert.ok(!body.said.some(s => /木頭/.test(s)), body.said.join(' | '))
+})
+
+test('the diary remembers after a restart, per world and per day', t => {
+  const dir = tempDir(t)
+  let now = new Date(2026, 11, 25, 20, 0).getTime()
+  const a = new Journal({ dir, worldId: 'w', now: () => now })
+  a.add('done', '挖煤：完成', { pos: [1.5, 60, 2.2] })
+  new Journal({ dir, worldId: 'other', now: () => now }).add('done', '蓋房子：完成')
+  now += 24 * 3600 * 1000
+  a.add('done', '釣魚：完成')
+  appendFileSync(path.join(dir, 'journal.jsonl'), '{"at":1,"wor') // a crash in the middle of a line
+  const b = new Journal({ dir, worldId: 'w', now: () => now })
+  assert.deepEqual(b.recent().map(e => e.text), ['挖煤：完成', '釣魚：完成'])
+  assert.deepEqual(b.about('昨天做了什麼').map(e => e.text), ['挖煤：完成'])
+  assert.deepEqual(b.about('今天做了什麼').map(e => e.text), ['釣魚：完成'])
+  assert.equal(b.line(b.recent()[0]), '昨天 20:00 挖煤：完成（在 1, 60, 2）')
+})
+
+test('"what did you do today" is answered from the diary, without made-up numbers', async t => {
+  let out = '今天挖了 64 個鑽石'
+  const { body, journal, heard, asked } = await setup(t, { speak: () => ({ say: out }) })
+  body.chat('Player1', '多慧你昨天做了什麼')
+  await heard(/日記裡沒有/)
+  journal.add('done', '挖 8 個煤炭：完成')
+  body.chat('Player1', '多慧你今天做了什麼')
+  await heard(/我記得：.*挖 8 個煤炭/)
+  assert.match(asked.at(-1), /相關的日記：.*挖 8 個煤炭/)
+  out = '今天挖了 8 個煤炭，手好痠'
+  body.chat('Player1', '多慧你今天做了什麼')
+  await heard(/手好痠/)
+})
+
+test('she looks around by herself, notes changes, and speaks up only when it is worth it', async t => {
+  const { body, brain, awareness, asked } = await setup(t, { speak: () => ({ thought: '有點可怕', say: '天要黑了，小心喔' }), cfg: { lookQuietMs: 60000 } })
+  const player = hp => ({ id: 1, uuid: 'a', type: 'player', name: 'Player1', dist: 3, hp })
+  body.world.mobs = [player(20)]
+  await brain.lookAround()
+  await brain.ponder()
+  assert.equal(body.said.length, 0) // nothing happened: a thought, no words
+  assert.equal(brain.thought.text, '有點可怕')
+  body.world.mobs = [player(20), { id: 2, uuid: 'b', type: 'zombie', name: 'Zombie', dist: 9, hp: 20 }]
+  await brain.lookAround()
+  await brain.ponder()
+  assert.match(awareness.happened().join(), /附近出現 1 隻殭屍/)
+  assert.match(asked.at(-1), /附近的怪物：殭屍 1 隻/)
+  assert.equal(body.said.length, 0) // known, but not worth interrupting for
+  body.world.mobs = [player(4)]
+  await brain.lookAround()
+  await brain.ponder()
+  await until(() => body.said.length === 1)
+  body.world.mobs = [player(20)]
+  await brain.lookAround()
+  body.world.mobs = [player(3)]
+  await brain.lookAround()
+  await brain.ponder()
+  await wait(50)
+  assert.equal(body.said.length, 1) // too soon after the last time
+})
+
+test('the clock comes from the server and is not asked for at every look', async () => {
+  let now = 0, asks = 0
+  const bridge = { state: async () => ({ inWorld: true, dim: 'overworld', hp: 20, food: 20, day: true, inv: {} }), look: async () => ({ ok: true, entities: [] }) }
+  const a = new Awareness({ bridge, now: () => now, serverAsk: async () => (asks++, ['The time is 11400']) })
+  await a.look()
+  assert.match(a.describe(), /主世界，下午/)
+  now += 15000 // 300 ticks
+  await a.look()
+  assert.equal(asks, 1)
+  assert.match(a.happened().join(), /快天黑了/)
+})

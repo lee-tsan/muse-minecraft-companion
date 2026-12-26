@@ -13,6 +13,7 @@ const body = await new FakeBody({ stepMs: 150 }).listen()
 const chest = { name: 'chest', pos: [6, 64, 6] }
 body.addChest(chest.pos, { torch: 20, iron_ingot: 40, bread: 8 })
 body.world.inv = { raw_iron: 12, iron_ingot: 12, coal: 5 }
+body.world.mobs = [{ id: 1, uuid: 'p1', type: 'player', name: 'Player1', dist: 3, hp: 20 }, { id: 2, uuid: 'c1', type: 'cow', name: 'Cow', dist: 8, hp: 10 }, { id: 3, uuid: 'c2', type: 'cow', name: 'Cow', dist: 9, hp: 10 }]
 const dir = mkdtempSync(path.join(tmpdir(), 'dahye-play-'))
 const brain = spawn(process.execPath, [fileURLToPath(new URL('../orchestrator/index.js', import.meta.url))], {
   env: { ...process.env, BRIDGE_PORT: String(body.port), BRIDGE_TOKEN: body.token, DATA_DIR: dir, L2_MAILBOX_PORT: '0', L2_MAILBOX_TOKEN: 'play-only-not-a-real-secret' },
@@ -51,6 +52,6 @@ for await (const line of input) {
   if (!line.trim()) continue
   if (!process.stdin.isTTY) console.log(`Player1：${line}`)
   body.chat('Player1', line, { lookBlock: chest, nearContainers: [{ ...chest, dist: 1.4 }] })
-  if (!process.stdin.isTTY) await new Promise(resolve => setTimeout(resolve, 2500)) // a script: leave time to answer
+  if (!process.stdin.isTTY) await new Promise(resolve => setTimeout(resolve, 5000)) // a script: leave time to answer
 }
 await end()

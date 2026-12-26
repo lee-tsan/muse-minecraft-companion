@@ -42,6 +42,10 @@ export function loadConfig({ file = path.join(ROOT, '.env'), env = process.env }
     wakeNames: str('BOT_WAKE_NAMES', '多慧,dahye').split(',').map(s => s.trim()).filter(Boolean),
     owner: str('BOT_OWNER'), // the player whom orders from the Muse app are for. Empty: whoever talked to her last
     quickNames: str('BOT_QUICK_NAMES', 'DH').split(',').map(s => s.trim()).filter(Boolean), // called by these, the local model answers. The others go to L2
+    voice: str('BOT_VOICE', 'true') === 'true', // the local model finds the words for answers and reports
+    lookSec: num('LOOK_SEC', 15), // she looks around by herself this often. 0: never
+    ponderSec: num('PONDER_SEC', 60), // the local model hears what is going on this often. 0: never
+    lookQuietMs: num('LOOK_QUIET_MIN', 5) * 60000, // at least this long between two things she says unasked
     dataDir: path.join(str('DATA_DIR', path.join(ROOT, 'data')), botId),
     bridge: { host: str('BRIDGE_HOST', '127.0.0.1'), port: num('BRIDGE_PORT', 3001), token: str('BRIDGE_TOKEN') },
     schematicsDir: str('SCHEMATICS_DIR', path.join(ROOT, 'bridge-mod/run/schematics')), // the schematics folder in Dahye's game folder

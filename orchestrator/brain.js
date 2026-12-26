@@ -19,6 +19,7 @@ import { Secretary } from './secretary.js'
 import { buildingAround } from './building.js'
 import { SkillContext, describeCall, reportCall, runSkill } from './skills/index.js'
 import { newId } from './tracer.js'
+import { Voice } from './voice.js'
 
 const STALE_CHAT_MS = 20000
 const COMPACT_EVERY_MS = 30 * 60000
@@ -32,6 +33,10 @@ const MAX_PERMIT_MIN = 120
 const CHAT_BOX_LINES = 30
 const GIFT_WATCH_MS = 2 * 60000
 const COMPACT_MIN_LINES = 10
+const SOLO_CMDS = ['come', 'follow', 'guard'] // answered at once, in fixed words
+const DIARY = /(剛剛|剛才|今天|今晚|昨天|昨晚|前天|之前|上次).{0,8}(做|幹|忙|去|發生)|(做過|幹過|發生過|去過)(什麼|哪)|還記得/
+const MAX_FREE = 60 // longer lines are lists: they are read out as they are
+const THOUGHT_MS = 5 * 60000
 const LATER = /(等一下|待會|等等|忙完|做完|弄完|結束)(再|之後|以後|後)|之後再|順便再/
 
 /** One to three calls from the front desk, as an arbiter task. Keeps its place, so it can be resumed. */
@@ -78,11 +83,18 @@ export class Brain {
   dialogue = null
   #lastHeard
   #lastSorry = -Infinity
+  #lines = [] // said soon, while the model looks for better words: { text, to, out }
+  #deciding = 0
+  /** What she thought at the last look around: { at, text } */
+  thought = null
+  #spokeUpAt = -Infinity
+  #toldEvents = -Infinity
 
   // serverAsk(commands) -> answers: RCON on the server this computer runs, read-only. Null without one.
-  constructor({ cfg, bridge, arbiter, memory, desk, mailbox, caps, tracer, reflexCfg = {}, locator = async () => null, gifts = null, serverAsk = null, now = Date.now, retryDelayMs = 500, canCompact = true, stuckFightMs = 90000 }) {
+  constructor({ cfg, bridge, arbiter, memory, desk, mailbox, caps, tracer, reflexCfg = {}, locator = async () => null, gifts = null, serverAsk = null, now = Date.now, retryDelayMs = 500, canCompact = true, stuckFightMs = 90000, journal = null, awareness = null, voiceLlm = null }) {
     this.stuckFightMs = stuckFightMs
-    Object.assign(this, { cfg, bridge, arbiter, memory, desk, mailbox, caps, tracer, reflexCfg, locator, gifts, serverAsk, now, retryDelayMs, canCompact })
+    Object.assign(this, { cfg, bridge, arbiter, memory, desk, mailbox, caps, tracer, reflexCfg, locator, gifts, serverAsk, now, retryDelayMs, canCompact, journal, awareness })
+    this.voice = voiceLlm && new Voice({ llm: voiceLlm, context: about => this.situation(about), trace: (stage, data) => this.trace(null, stage, data) })
     this.addressing = new Addressing({ wakeNames: [...cfg.wakeNames, ...(cfg.quickNames ?? [])], now })
     this.quickName = new Addressing({ wakeNames: cfg.quickNames ?? [], now })
     this.secretary = new Secretary({ memory, bridge, arbiter, now })
@@ -141,8 +153,51 @@ export class Brain {
     this.chatBox = [...this.chatBox, { at: this.now(), from, text }].slice(-CHAT_BOX_LINES)
   }
 
+  /** Everything the model may know when it talks: what is around her, what she did, what she remembers. */
+  situation(about = '') {
+    const now = this.now()
+    return {
+      now: this.awareness?.describe() ?? '', happened: this.awareness?.happened() ?? [],
+      deeds: (this.journal?.recent(6) ?? []).map(e => this.journal.line(e)),
+      facts: about ? this.memory.recall(about, this.awareness?.last?.state.pos, 3).map(e => e.text) : [],
+      chat: this.memory.chat, doing: this.arbiter.doing, thought: this.thought && now - this.thought.at < THOUGHT_MS ? this.thought.text : null,
+    }
+  }
+
+  #diary(kind, text, player) {
+    const s = this.awareness?.last?.state
+    this.journal?.add(kind, text, { pos: s?.pos, dim: s?.dim, player })
+  }
+
+  /**
+   * Says it in her own words. The model only finds the words: `text` is what is meant, and what is said when the model
+   * is away, slow or changes the meaning. Lines keep their order.
+   */
+  sayFreely(text, to, heard = '') {
+    if (!text) return
+    if (!this.voice || text.length > MAX_FREE || this.arbiter.inDanger) return this.say(text, to)
+    const line = { text, to }
+    this.#lines.push(line)
+    this.voice.phrase({ line: text, heard }).catch(e => {
+      this.trace(null, 'voice_error', { error: e.message })
+      return text
+    }).then(out => {
+      line.out = out
+      while (this.#lines[0]?.out) {
+        const l = this.#lines.shift()
+        this.#speak(l.out, l.to)
+      }
+    })
+  }
+
+  /** Says exactly this, now. What was still waiting for better words goes first, as it is. */
   say(text, to) {
     if (!text) return
+    for (const l of this.#lines.splice(0)) this.#speak(l.out ?? l.text, l.to)
+    return this.#speak(text, to)
+  }
+
+  #speak(text, to) {
     this.#sawChat('多慧', text)
     this.memory.addChat('多慧', text)
     if (to) this.#attend(to)
@@ -176,7 +231,10 @@ export class Brain {
     }
     if (d.event === 'joined') return this.#sync()
     if (d.event === 'tool_low') return this.#toolLow(d)
-    if (d.event === 'player_death') return this.#playerDied(d)
+    if (d.event === 'player_death') {
+      this.#diary('event', `${d.player ?? '有人'} 死掉了`)
+      return this.#playerDied(d)
+    }
     if (d.event === 'remedy') return this.#remedy(d)
     if (d.event === 'left') {
       this.#dropPlans()
@@ -184,6 +242,7 @@ export class Brain {
     }
     if (d.event === 'death') {
       this.#dropPlans()
+      this.journal?.add('event', `我死掉了${d.cause ? `：${d.cause}` : ''}`, { pos: d.pos, dim: d.dim })
       const task = this.arbiter.recover('death')
       this.memory.setPlan('activePlan', null)
       this.afterDeath = task?.title ?? null
@@ -370,8 +429,12 @@ export class Brain {
     const quick = this.secretary.quick(said)
     const answer = quick && await this.secretary.answer(quick, ctx)
     if (answer) {
-      await this.say(answer, sender)
+      await this.sayFreely(answer, sender, said)
       return done(`books:${quick}`)
+    }
+    if (this.journal && DIARY.test(said) && /[?？嗎呢]|什麼|哪|記得/.test(said)) {
+      await this.#tellDiary(ctx)
+      return done('diary')
     }
     // "多慧" asks Muse, "DH" the local model. Without a name it stays with whoever was spoken to last.
     if (this.cfg.quickNames?.length) {
@@ -412,17 +475,19 @@ export class Brain {
     const later = what => this.say(`${what}我還不會，要等我的身體更新`, sender)
     const calls = async (cmd, args, ack) => {
       if (await this.#outOfSight([{ cmd, args }], ctx)) return
-      this.say(ack, sender)
+      if (SOLO_CMDS.includes(cmd)) this.say(ack, sender)
+      else this.sayFreely(ack, sender, ctx.text)
       this.#doCalls([{ cmd, args }], ctx)
     }
     switch (rule) {
       case 'called': return this.say('在，怎麼了？', sender)
-      case 'hello': return this.say('嗨！', sender)
-      case 'thanks': return this.say('不客氣', sender)
+      case 'hello': return this.#chat(ctx, '嗨！')
+      case 'thanks': return this.#chat(ctx, '不客氣')
       case 'bye':
         await this.say('掰掰，下次見！')
         return this.addressing.close(sender)
       case 'stop': {
+        this.#lines = []
         this.endPermit()
         this.#dropPlans()
         const had = arbiter.halt()
@@ -438,6 +503,7 @@ export class Brain {
         return this.say('好，不打了，我還是跟著你', sender)
       }
       case 'cancel':
+        this.#lines = []
         this.endPermit()
         this.#dropPlans()
         this.#question = null
@@ -469,10 +535,10 @@ export class Brain {
         const y = nums.length === 3 ? nums[1] : (await this.bridge.state())?.pos?.[1] ?? 64
         if (fly) {
           if (!canFly()) return this.say('我還不會用鞘翅飛', sender)
-          this.say('好，我飛過去', sender)
+          this.sayFreely('好，我飛過去', sender)
           return this.#doCalls([{ cmd: 'fly', args: { pos: [nums[0], y, nums.at(-1)], range: 3 } }], ctx)
         }
-        this.say('好，我過去', sender)
+        this.sayFreely('好，我過去', sender)
         return this.#doCalls([{ cmd: 'goto', args: { pos: [nums[0], y, nums.at(-1)], range: nums.length === 3 ? 3 : 24 } }, ...(toMe ? [{ cmd: 'come', args: { player: sender } }] : [])], ctx)
       }
       case 'guard': return calls('guard', { player: sender }, '好，我跟著你，你打什麼我就跟著打')
@@ -500,7 +566,7 @@ export class Brain {
         const give = { cmd: 'give_item', args: { player: sender, item, count: n } }
         if (have >= n) return calls('give_item', give.args, '好，拿給你')
         const stored = this.memory.chests().reduce((sum, c) => sum + countOf(c.items, item), 0) >= n - have
-        this.say(stored ? '好，我去箱子拿給你' : `好，我去弄 ${n} 個${itemLabel(item)}給你`, sender)
+        this.sayFreely(stored ? '好，我去箱子拿給你' : `好，我去弄 ${n} 個${itemLabel(item)}給你`, sender)
         return this.#doCalls([stored ? { cmd: 'take', args: { item, count: n - have } } : { cmd: 'obtain', args: { item, count: n } }, give], ctx)
       }
       case 'dim': {
@@ -514,7 +580,7 @@ export class Brain {
         if (!way) return this.say('要往哪邊挖？說「往東挖隧道」，或看著要挖的方向再叫我', sender)
         const args = { dir: way, length: length ?? 16, ...(width && { width }), ...(height && { height }) }
         const far = ctx.speaker?.dist > 4
-        this.say(`好，往${DIR_LABEL[way]}挖 ${args.length} 格${width || height ? `，${width ?? 1} 格寬 ${height ?? 2} 格高` : ''}`, sender)
+        this.sayFreely(`好，往${DIR_LABEL[way]}挖 ${args.length} 格${width || height ? `，${width ?? 1} 格寬 ${height ?? 2} 格高` : ''}`, sender)
         return this.#doCalls([...(far ? [{ cmd: 'come', args: { player: sender } }] : []), { cmd: 'tunnel', args }], ctx)
       }
       case 'clear': {
@@ -525,13 +591,13 @@ export class Brain {
           const a = clearAround(ctx.speaker, size ?? 9)
           box = { from: a.from, to: a.to }
           this.say(`好，我把這裡 ${a.side}×${a.side} 格、往上 16 格清空`, sender)
-        } else this.say('好，我去清', sender)
+        } else this.sayFreely('好，我去清', sender)
         return this.#doCalls([{ cmd: 'clear_area', args: box }], ctx)
       }
       case 'sort': {
         if (!canChores()) return this.say('整理箱子我還不會，要等我的身體更新', sender)
         const pos = ctx.speaker?.pos?.map(Math.floor)
-        this.say('好，我整理附近的箱子', sender)
+        this.sayFreely('好，我整理附近的箱子', sender)
         return this.#doCalls([{ cmd: 'sort_chests', args: pos ? { pos } : {} }], ctx)
       }
       case 'torch': {
@@ -593,7 +659,7 @@ export class Brain {
           return this.say(`我記得 ${k.pos.join(', ')} 有一個${label}。要找別的就說「再找一個${label}」`, sender)
         }
         const args = { find, ...(radius && { radius }), ...(known.length && { exclude: known.map(k => k.pos) }) }
-        this.say(`好，我去找${known.length ? '另一個' : ''}${label}，最遠找到 ${radius ?? 256} 格外`, sender)
+        this.sayFreely(`好，我去找${known.length ? '另一個' : ''}${label}，最遠找到 ${radius ?? 256} 格外`, sender)
         return this.#doCalls([{ cmd: 'explore', args }], ctx)
       }
       case 'bone_meal': {
@@ -635,13 +701,13 @@ export class Brain {
         if (!at) return this.#whereAreYou(sender)
         const here = (await this.bridge.state())?.dim
         if (at.dim && here && at.dim !== here) return calls('come', { player: sender }, '好，我過去找你') // through a portal first
-        this.say('好，我飛過去', sender)
+        this.sayFreely('好，我飛過去', sender)
         return this.#doCalls([{ cmd: 'fly', args: { pos: at.pos.map(Math.floor), range: 3 } }, { cmd: 'come', args: { player: sender } }], ctx)
       }
       case 'go': if (fly) {
         const w = this.memory.findWaypoint(name)
         if (!canFly()) return this.say('我還不會用鞘翅飛', sender)
-        this.say(`好，我飛去${name}`, sender)
+        this.sayFreely(`好，我飛去${name}`, sender)
         return this.#doCalls([{ cmd: 'fly', args: { pos: w.pos, range: 3 } }], ctx)
       }
         return calls('go_waypoint', { name }, `好，我去${name}`)
@@ -686,6 +752,7 @@ export class Brain {
     const { sender, text, speaker, traceId } = ctx
     if (epoch !== this.arbiter.epoch) return
     let d
+    this.#deciding++
     try {
       d = await this.desk.decide({ text, sender, speaker, memory: this.memory, state: await this.bridge.state(), task: this.arbiter.doing, players: this.players })
     } catch (e) {
@@ -694,6 +761,8 @@ export class Brain {
       if (this.now() - this.#lastSorry > 30000) this.say('我剛剛恍神了，可以再說一次嗎？', sender)
       this.#lastSorry = this.now()
       return
+    } finally {
+      this.#deciding--
     }
     this.trace(traceId, 'l1', d)
     if (epoch !== this.arbiter.epoch) return
@@ -707,13 +776,36 @@ export class Brain {
       case 'clarify':
         this.say(d.ack || '你可以說清楚一點嗎？', sender)
         return this.addressing.touch(sender, 30000)
-      default: return this.say(d.ack || '嗯嗯', sender)
+      default: return this.#chat(ctx, d.ack || '嗯嗯')
     }
+  }
+
+  /** Small talk: a call of its own, that knows what is going on. `plain` is for when the model has nothing to say. */
+  async #chat({ sender, text }, plain) {
+    const { epoch } = this.arbiter
+    const out = await this.voice?.reply({ text, sender }).catch(e => this.trace(null, 'voice_error', { error: e.message }))
+    if (epoch !== this.arbiter.epoch) return // told to stop in the meantime
+    return this.say(out || plain, sender)
+  }
+
+  /** "昨天我們做了什麼": from the diary, which the code writes. */
+  async #tellDiary({ sender, text }) {
+    const lines = this.journal.about(text, 8).map(e => this.journal.line(e))
+    if (!lines.length) return this.say('我的日記裡沒有記到這個', sender)
+    const { epoch } = this.arbiter
+    const out = await this.voice?.answer({ text, sender, deeds: lines }).catch(e => this.trace(null, 'voice_error', { error: e.message }))
+    if (epoch !== this.arbiter.epoch) return
+    return this.say(out || `我記得：${lines.slice(-4).join('；')}`, sender)
   }
 
   async #query(queryKey, ctx) {
     const answer = await this.secretary.answer(queryKey, ctx)
-    if (answer) return this.say(answer, ctx.sender)
+    if (answer) return this.sayFreely(answer, ctx.sender, ctx.text)
+    if (!this.mailbox.present() && this.voice) {
+      const deeds = (this.journal?.about(ctx.text, 5) ?? []).map(e => this.journal.line(e))
+      const out = await this.voice.answer({ text: ctx.text, sender: ctx.sender, deeds }).catch(e => this.trace(null, 'voice_error', { error: e.message }))
+      if (out) return this.say(out, ctx.sender)
+    }
     if (!this.mailbox.present()) return this.say('這個我現在答不出來', ctx.sender)
     this.say('我翻一下帳本喔！', ctx.sender)
     this.mailbox.post(questionJob({ ...this.#jobBase(), question: ctx.text, requester: ctx.sender, state: await this.bridge.state() }), { requester: ctx.sender, traceId: ctx.traceId })
@@ -901,12 +993,15 @@ export class Brain {
         this.secretary.trouble = { at: this.now(), title: task.title, why: `${why.slice(0, 2).join('；')}${failed.length > 2 ? `（一共 ${failed.length} 步）` : ''}` }
       }
       this.memory.addResult(`${task.title}：${failed.length ? `有 ${failed.length} 步沒做成` : '完成'}`)
-      if (task.kind === 'plan') return this.say(task.report(), task.requester)
-      const last = task.calls.length - 1
+      const last = (task.calls?.length ?? 0) - 1
+      const report = task.kind === 'plan' ? null : reportCall(task.calls[last], task.evidence[last])
+      this.#diary(failed.length ? 'failed' : 'done', `${task.title}：${failed.length ? `有 ${failed.length} 步沒做成` : report ?? '完成'}`, task.requester)
+      if (task.kind === 'plan') return this.sayFreely(task.report(), task.requester)
       const moved = ['come', 'follow', 'guard', 'go_waypoint'].includes(task.calls[last].cmd)
-      return this.say(reportCall(task.calls[last], task.evidence[last]) ?? (sec > 8 && !moved ? '好了' : null), task.requester)
+      return this.sayFreely(report ?? (sec > 8 && !moved ? '好了' : null), task.requester)
     }
     this.memory.addResult(`${task.title}：失敗，${explain(err)}`)
+    this.#diary('failed', `${task.title}：沒做成，${explain(err)}`, task.requester)
     this.secretary.trouble = { at: this.now(), title: task.title, why: explain(err) }
     this.trace(task.traceId, 'task_failed', { title: task.title, err })
     const replans = task.saved?.replans ?? 0
@@ -917,10 +1012,10 @@ export class Brain {
     if (err.code === 'NO_PORTAL') return this.#offerPortal(task, err)
     if (err.code === 'NEEDS_CONFIRMATION' && (err.evidence?.built || err.evidence?.containers) && task.kind === 'calls') return this.#offerDig(task, err)
     if (err.code === 'PLAYER_OUT_OF_RANGE' && err.evidence?.dim) return this.say(`你在${DIM_LABEL[err.evidence.dim] ?? '別的世界'}，我過不去。你回來再叫我`, task.requester)
-    if (task.kind === 'plan') return this.say(task.report(err), task.requester)
+    if (task.kind === 'plan') return this.sayFreely(task.report(err), task.requester)
     if (err.code === 'PLAYER_OUT_OF_RANGE') return this.#whereAreYou(task.requester)
     if (this.#offerToFetch(task, err)) return
-    this.say(task.calls.length > 1 ? `${describeCall(task.calls[task.index])}沒成功，${explain(err)}` : explain(err), task.requester)
+    this.sayFreely(task.calls.length > 1 ? `${describeCall(task.calls[task.index])}沒成功，${explain(err)}` : explain(err), task.requester)
   }
 
   #askResume(task) {
@@ -944,7 +1039,7 @@ export class Brain {
 
   // ---- L2 ----
   #jobBase() {
-    return { requestId: newId('req'), botId: this.cfg.botId, worldId: this.cfg.worldId, memory: this.memory, now: this.now() }
+    return { requestId: newId('req'), botId: this.cfg.botId, worldId: this.cfg.worldId, memory: this.memory, now: this.now(), around: this.situation() }
   }
 
   async #requestPlan({ goalText, requester, ack, traceId, failure, replans = 0 }) {
@@ -1054,6 +1149,32 @@ export class Brain {
   }
 
   // ---- quiet times ----
+  /** Called every few seconds: she looks around by herself, whether or not anybody talks to her. */
+  async lookAround() {
+    if (!this.arbiter.offline) await this.awareness?.look()
+  }
+
+  /**
+   * Called about once a minute: the model hears what is going on and forms a thought, which later answers build on.
+   * She speaks up only about what a player would want to hear, and not more often than every lookQuietMs.
+   */
+  async ponder() {
+    const { awareness, voice, arbiter } = this
+    if (!voice || !awareness?.last || !awareness.last.players.length || arbiter.offline || arbiter.inDanger || this.#deciding || this.#lines.length) return
+    const t = this.now()
+    const news = awareness.events.filter(e => e.worth && e.at > this.#toldEvents && t - e.at < 2 * 60000).at(-1)
+    const asking = this.#question && this.#question.until > t
+    const reason = news && !asking && t - this.#spokeUpAt >= (this.cfg.lookQuietMs ?? 5 * 60000) ? news.text : null
+    const { epoch } = arbiter
+    const heard = this.#lastHeard
+    const r = await voice.look({ reason }).catch(e => this.trace(null, 'voice_error', { error: e.message }))
+    if (r?.thought) this.thought = { at: this.now(), text: r.thought }
+    if (!reason || epoch !== arbiter.epoch || heard !== this.#lastHeard) return // somebody talked to her: not now
+    this.#toldEvents = news.at
+    this.#spokeUpAt = this.now()
+    this.say(r?.say || reason)
+  }
+
   /** Called about once a minute. */
   housekeeping() {
     this.#watchGifts()
