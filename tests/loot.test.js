@@ -79,3 +79,38 @@ test('after a stop the count goes on from where it was', async () => {
   const ev = await hunt(w)
   assert.deepEqual([ev.gained, ev.killed, w.inv.ender_pearl], [5, 5, 5])
 })
+
+test('endermen one at a time: the loner first, never into a crowd, and healed before each fight', async () => {
+  const mobs = [{ uuid: 'a', pos: [10, 64, 0] }, { uuid: 'b', pos: [12, 64, 0] }, { uuid: 'c', pos: [11, 64, 3] }, { uuid: 'lone', pos: [40, 64, 0] }]
+  const w = world({ herds: [9] })
+  let hp = 9
+  const act = w.c.act
+  w.c.restMs = 2000
+  w.c.ctx.bridge.look = async () => ({ ok: true, entities: mobs.map(m => ({ ...m, type: 'enderman', refuse: null, dist: m.pos[0] })) })
+  w.c.state = async () => ({ pos: w.pos, dim: 'overworld', hp, food: 20, armor: ['iron_helmet'], inv: { ...w.inv } })
+  w.inv.carved_pumpkin = 1
+  const heal = setInterval(() => { hp = Math.min(20, hp + 4) }, 200)
+  const fights = [], worn = []
+  w.c.act = async (cmd, a) => {
+    if (cmd === 'equip') return worn.push(a.item) && { evidence: {} }
+    if (cmd !== 'attack') return act(cmd, a)
+    assert.ok(hp >= 16)
+    fights.push(a.target)
+    mobs.splice(mobs.findIndex(m => m.uuid === a.target), 1)
+    return act(cmd, a)
+  }
+  const e = await hunt(w).then(() => null, x => x)
+  clearInterval(heal)
+  assert.deepEqual(fights, ['lone'])
+  assert.deepEqual(worn, ['carved_pumpkin', 'iron_helmet'])
+  assert.equal(e.err.evidence.crowd, true)
+  assert.match(explain(e.err), /只打到 1 個.*擠在一起/)
+})
+
+test('too weak and nothing to eat: she stops instead of dying', async () => {
+  const w = world({ herds: [9] })
+  w.c.restMs = 30
+  w.c.state = async () => ({ pos: w.pos, dim: 'overworld', hp: 5, food: 3, inv: {} })
+  w.c.act = async () => { throw new ActionError({ code: 'NO_FOOD', action: 'ask_player', evidence: {} }) }
+  await assert.rejects(hunt(w), e => e.err.code === 'TOO_WEAK')
+})
