@@ -39,6 +39,9 @@ const AROUND = /(附近|旁邊|周圍|四周|身邊)(現在)?(都|還)?(有|是)
 // Said about oneself, or asking for her opinion: nothing to do, only to talk about
 const FEELING = /^(我|今天|現在|真的|覺得|有點|好像)*(好|很|超|有點)(累|無聊|開心|高興|難過|煩|睏|想睡|可怕|孤單)(喔|哦|啊|了|耶|呀|唷|~|！|!|。)*$/
 const OPINION = /你(也)?(覺得|認為|喜歡|討厭|會不會覺得|最喜歡)/
+// "Do you remember what I said": about the talk, not about her state
+const SAID = /記得.{0,10}(說|講|告訴|提)|(剛剛|剛才|之前|上次).{0,6}(說|講|告訴你|提到)(了|過|我)?.{0,4}(什麼|啥|怎麼)/
+const ADVICE = /怎麼辦|(我|我們|接下來|現在).{0,6}(該|要|可以)(先)?(做|幹|玩|弄)(什麼|啥|嘛)|(蓋|住|放)在哪(裡|邊)?(比較)?(好|呢|嗎)?[?？]?$|(什麼|有沒有)建議|你建議/
 // A greeting needs no model: said at once, and not the same one twice in a row
 const GREETINGS = ['嗨！', '嗨嗨，你來啦', '哈囉～', '你好呀', '嘿，今天要做什麼？', '來了來了，嗨！']
 const WELCOMES = ['不客氣', '小事啦', '不會，應該的', '嘿嘿，不客氣', '別客氣，有事再叫我']
@@ -455,6 +458,15 @@ export class Brain {
         return done('around')
       }
     }
+    if (this.voice && SAID.test(said)) {
+      await this.#recallTalk(ctx)
+      return done('talk')
+    }
+    // Muse gives better advice, when it is there
+    if (this.voice && !this.mailbox.present() && ADVICE.test(said) && /你覺得|怎麼辦|該|建議|我們|我家/.test(said) && !/^(你|多慧)?(在|要)/.test(said)) {
+      await this.#chat(ctx, '我也說不準，你先挑一個，我陪你', true)
+      return done('advice')
+    }
     if (this.voice && (FEELING.test(said) || (!this.mailbox.present() && OPINION.test(said) && !/幫|去|給我|做/.test(said)))) {
       await this.#chat(ctx, '嗯嗯，我在聽')
       return done('talk')
@@ -817,11 +829,21 @@ export class Brain {
   }
 
   /** Small talk: a call of its own, that knows what is going on. `plain` is for when the model has nothing to say. */
-  async #chat({ sender, text }, plain) {
+  async #chat({ sender, text }, plain, advice = false) {
     const { epoch } = this.arbiter
-    const out = await this.voice?.reply({ text, sender }).catch(e => this.trace(null, 'voice_error', { error: e.message }))
+    const out = await this.voice?.reply({ text, sender, advice }).catch(e => this.trace(null, 'voice_error', { error: e.message }))
     if (epoch !== this.arbiter.epoch) return // told to stop in the meantime
     return this.say(out || (this.voice ? this.voice.plain(plain, text) ?? '嗯嗯，我在聽' : plain), sender)
+  }
+
+  /** "你記得我剛剛說什麼嗎": from the chat lines, further back than the model usually gets. */
+  async #recallTalk({ sender, text }) {
+    const { epoch } = this.arbiter
+    const lines = this.chatBox.filter(l => l.from === sender).slice(-13, -1).map(l => l.text) // the last one is this question
+    if (!lines.length) return this.say('我沒聽到你前面說什麼耶', sender)
+    const out = await this.voice.recall({ text, sender, lines }).catch(e => this.trace(null, 'voice_error', { error: e.message }))
+    if (epoch !== this.arbiter.epoch) return
+    return this.say(out || `你剛剛說「${lines.at(-1).slice(0, 40)}」`, sender)
   }
 
   /** "昨天我們做了什麼": from the diary, which the code writes. */

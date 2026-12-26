@@ -221,3 +221,27 @@ test('the front desk may not praise what she cannot see either', async t => {
   await heard(/嗯嗯/)
   assert.ok(!body.said.some(s => /牆壁/.test(s)))
 })
+
+test('"do you remember what I said" is answered from what was said', async t => {
+  const { body, heard, asked } = await setup(t, { speak: user => ({ say: /問你：/.test(user) ? '你剛剛說上班很累，辛苦了' : '辛苦啦' }) })
+  body.chat('Player1', '多慧我今天上班好累')
+  await heard(/辛苦啦|嗯嗯/)
+  body.chat('Player1', '多慧你記得我剛剛說我怎麼了嗎')
+  await heard(/你剛剛說上班很累/)
+  assert.match(asked.at(-1), /「.*我今天上班好累」/)
+})
+
+test('advice is asked for as advice, orders stay orders', async t => {
+  const { body, heard, asked, brain } = await setup(t, { speak: () => ({ say: '先蓋個圍欄把牛圈起來，之後才有牛排吃' }) })
+  brain.mailbox.present = () => false
+  for (const s of ['旁邊那兩隻牛要怎麼辦', '你覺得我們接下來該做什麼', '你覺得我家要蓋在哪']) {
+    body.said.length = asked.length = 0
+    body.chat('Player1', `多慧${s}`)
+    await heard(/圍欄/)
+    assert.match(asked[0], /問你的意見/, s)
+  }
+  asked.length = 0
+  body.chat('Player1', '多慧你記得鐵錠放在哪嗎')
+  await wait(100)
+  assert.ok(!asked.some(a => /問你的意見|前面說過的話/.test(a)))
+})

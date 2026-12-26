@@ -73,12 +73,12 @@ export function tidy(out, heard) {
 }
 
 /** Keeps the sentences up to the first one with a memory, a place or a number that is not in what she knows. */
-export function grounded(out, known) {
+export function grounded(out, known, shared = 2) {
   const [seen, nums] = [pairs(known), numbers(known)]
   const ok = s => {
     if ((!/看不|[？?]/.test(s) && (s.match(LOOKS) ?? []).some(p => !known.includes(p))) || (!ADVICE.test(s) && (s.match(PLACE) ?? []).some(p => !known.includes(p))) || numbers(s).some(n => !nums.includes(n))) return false
     if (!MEMORY.test(s)) return true
-    return [...pairs(s.replace(new RegExp(MEMORY, 'g'), '，'))].filter(p => seen.has(p)).length >= 2
+    return [...pairs(s.replace(new RegExp(MEMORY, 'g'), '，'))].filter(p => seen.has(p)).length >= shared
   }
   const kept = []
   for (const s of sentences(out)) {
@@ -109,13 +109,13 @@ export class Voice {
     return [c.now, c.doing, ...(c.happened ?? []), ...(c.deeds ?? []), ...(c.facts ?? []), ...(c.chat ?? []).filter(l => l.who !== '多慧').map(l => l.text), ...more].filter(Boolean).join('。')
   }
 
-  #checked(what, say, known) {
+  #checked(what, say, known, shared) {
     const out = clean(say)
     if (!out || SIMPLIFIED.test(out) || PROMISE.test(out)) {
       this.trace('voice_plain', { what, out })
       return null
     }
-    const kept = grounded(out, known)
+    const kept = grounded(out, known, shared)
     if (kept !== out) this.trace('voice_cut', { what, out, kept })
     return kept || null
   }
@@ -126,11 +126,12 @@ export class Voice {
   }
 
   /** Small talk. Returns null when the model has nothing usable. */
-  async reply({ text, sender }) {
+  async reply({ text, sender, advice = false }) {
     const c = this.context(text)
     // Told about the cows every time, she talks about the cows every time
     if (!/附近|旁邊|周圍|看到|動物|這裡/.test(text)) c.now = c.now.split('。').filter(s => !s.startsWith('附近的動物')).join('。')
-    const { say } = await this.#ask('reply', `${sender} 對你說：「${text.slice(0, 200)}」
+    const { say } = await this.#ask('reply', advice ? `${sender} 問你的意見：「${text.slice(0, 200)}」
+直接挑一個具體的做法告訴他，加上一個理由，40 字以內。不要反問，也不要說不確定。這是 Minecraft，照遊戲裡做得到的事給意見。` : `${sender} 對你說：「${text.slice(0, 200)}」
 回他一到兩句，40 字以內。先回應他說的話：他問你的看法就給看法和理由，他說心情就關心他，不要重複他的話。資料跟他說的無關就不要提。`, { context: c, temperature: 0.6 })
     return this.#checked('reply', tidy(clean(say), text), this.#known(c, text))
   }
@@ -140,6 +141,12 @@ export class Voice {
     const c = this.context(text)
     const { say } = await this.#ask('answer', `${sender} 問你：「${text.slice(0, 200)}」\n只根據上面的資料回答，60 字以內。資料裡找不到就說你不記得或不知道。`, { context: c, temperature: 0.3, extra: [['相關的日記', deeds.join('；')]] })
     return this.#checked('answer', say, this.#known(c, text, ...deeds))
+  }
+
+  /** What the player said earlier. `lines` are their own words, oldest first. */
+  async recall({ text, sender, lines }) {
+    const { say } = await this.#ask('recall', `${sender} 問你：「${text.slice(0, 200)}」\n從他前面說過的話裡找出他問的那件事，用「你」稱呼他，說給他聽，再關心一句。40 字以內。找不到就說你沒印象。`, { context: {}, temperature: 0.3, extra: [[`${sender} 前面說過的話（舊到新）`, lines.map(l => `「${l.slice(0, 100)}」`).join('\n')]] })
+    return this.#checked('recall', say, lines.join('。'), 1)
   }
 
   /** The same message in her own words, or the line itself. The model sees nothing else, so that nothing else gets in. */
