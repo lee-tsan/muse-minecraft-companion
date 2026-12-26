@@ -429,6 +429,7 @@ export class Brain {
       case 'stop': {
         this.endPermit()
         this.#dropPlans()
+        this.#question = null // or a later "繼續" would be the yes to it
         const had = arbiter.halt()
         await this.bridge.cancelCurrent()
         return this.say(had ? '好，停下來了。要接著做就說「繼續」' : '好，我不動', sender)

@@ -373,3 +373,17 @@ test('she names only chests where the thing really is, and says nothing about wh
   assert.doesNotMatch(said, /工具裝備/)
   assert.match(said, /礦物在/)
 })
+
+test('"停" while she waits for an answer takes the question back', async t => {
+  const { body, heard, chest, mark } = await setup(t)
+  mark()
+  chest([2, 64, 0], { bread: 5 })
+  chest([100, 64, 95], {})
+  body.chat('Player1', '多慧，把這些箱子搬到倉庫')
+  await heard(/^你說的是/)
+  body.chat('Player1', '停')
+  await heard(/^好，我不動/)
+  body.chat('Player1', '多慧，繼續')
+  await heard(/^現在沒有做到一半的事/)
+  assert.equal(body.started.length, 0)
+})
