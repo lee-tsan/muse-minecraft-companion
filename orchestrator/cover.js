@@ -8,20 +8,28 @@ export const COVER_BLOCKS = ['cobblestone', 'cobbled_deepslate', 'netherrack', '
 export const COVER_NEEDS = 11 // the post two, the roof nine
 const AROUND = [-1, 0, 1].flatMap(x => [-1, 0, 1].map(z => [x, z]))
 const OPEN = 2 // blocks beyond the roof that should be ground they can stand on
+const ENOUGH = 28 // of the 40 spots around it
+const LAVA = 4 // blocks to keep away from it: a blow can push her out
+const APART = 12 // from places that did not work
+
+/** All spots she can walk to from there without digging or bridging. Null when she is not standing on anything. */
+export function reachFrom(blocks, at) {
+  const { up, next, stand, walkable } = roomOf(blocks)
+  const from = [at, up(at), up(at, -1), ...SIDES.map(s => next(at, s))].find(stand)
+  return from ? [...walkable(from)].map(k => k.split(',').map(Number)) : null
+}
 
 /**
  * The nearest place for one: { center, place }, place in the order in which each block has another one to hold on to.
- * blocks: the answer of /blocks. Null when the ground is too uneven everywhere.
+ * blocks: the answer of /blocks. at: where she stands; only what she can walk to from there counts. to: what it should be
+ * near, not: places to keep away from. Null when there is no even ground without lava around.
  */
-export function coverSpot(blocks, at) {
+export function coverSpot(blocks, at, { to = at, not = [] } = {}) {
   const { name, up, stand, floor, cells } = roomOf(blocks)
-  const all = []
-  cells((n, p) => {
-    if (AIR.test(n) && AROUND.every(([x, z]) => {
-      const q = [p[0] + x, p[1], p[2] + z]
-      return [q, up(q), up(q, 2)].every(b => AIR.test(name(b))) && floor(up(q, -1))
-    })) all.push(p)
-  })
+  const reach = reachFrom(blocks, at)
+  if (!reach) return null
+  const lava = []
+  cells((n, p) => { if (n === 'lava') lava.push(p) })
   const open = p => {
     let n = 0
     for (let x = -1 - OPEN; x <= 1 + OPEN; x++) for (let z = -1 - OPEN; z <= 1 + OPEN; z++) {
@@ -29,9 +37,14 @@ export function coverSpot(blocks, at) {
     }
     return n
   }
-  const [best] = all.map(p => ({ p, score: open(p) - dist(p, at) })).sort((a, b) => b.score - a.score)
+  const best = reach.filter(p => !not.some(q => dist(p, q) < APART))
+    .sort((a, b) => dist(a, to) - dist(b, to))
+    .find(p => AROUND.every(([x, z]) => {
+      const q = [p[0] + x, p[1], p[2] + z]
+      return [q, up(q), up(q, 2)].every(b => AIR.test(name(b))) && floor(up(q, -1))
+    }) && open(p) >= ENOUGH && !lava.some(l => Math.max(Math.abs(l[0] - p[0]), Math.abs(l[2] - p[2])) <= LAVA && l[1] <= p[1] + 3))
   if (!best) return null
-  const center = best.p
+  const center = best
   const corner = [center[0] - 1, center[1], center[2] - 1]
   const roof = [up(corner, 2)]
   const within = q => Math.abs(q[0] - center[0]) <= 1 && Math.abs(q[2] - center[2]) <= 1

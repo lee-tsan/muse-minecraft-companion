@@ -3,7 +3,7 @@
 import { ActionError, fail } from '../errors.js'
 import { countOf } from '../items.js'
 import { dist } from '../memory.js'
-import { COVER_BLOCKS, COVER_NEEDS, coverSpot } from '../cover.js'
+import { COVER_BLOCKS, COVER_NEEDS, coverSpot, reachFrom } from '../cover.js'
 import { DROPS } from '../loot.js'
 
 const RING = 56
@@ -34,9 +34,10 @@ const holds = c => (c.ctx.bridge?.protocol ?? 1) >= 8
 const FOREST = '扭曲森林'
 const NAMED = /^(?!.*(緋紅|紅色|crimson)).*(扭曲|森林|終界使者|小黑|warped)/i
 const SPOTS = 8 // places where she puts up a cover before she gives up
-const LOOK = 12
+const LOOK = 28
+const BELOW = 4
 const HOLD_SEC = 60
-const FURTHER = 40
+const FURTHER = 16 // blocks: less is not worth looking again
 
 /** Eats and waits until she is fit for a fight. Fails when that does not happen: another fight would kill her. */
 async function rest(c, { item, got, attacked = async () => null }) {
@@ -223,8 +224,9 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
     }
     let have
     while ((have = await got()) < count && p.spots < SPOTS && p.killed < MAX_KILLS) {
-      const center = await putUp(c)
+      const center = await putUp(c, target)
       if (center) {
+        p.stood = true
         await rest(c, { item, got })
         await c.act('goto', { pos: center, range: 0 })
         for (;;) {
@@ -250,13 +252,11 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
       p.spots++
       c.saveProgress()
       if (p.spots >= SPOTS) break
-      const at = (await c.state())?.pos ?? p.start
-      const angle = 2 * Math.PI * p.spots / SPOTS
-      await c.act('goto', { pos: [Math.round(at[0] + FURTHER * Math.cos(angle)), Math.floor(at[1]), Math.round(at[2] + FURTHER * Math.sin(angle))], range: 12 }).catch(e => { if (!nothingHere(e)) throw e })
+      if (!await moveOn(c, target)) break
     }
     await takeDown(c)
     await goBack(c)
-    if (have < count) throw fail('HUNT_SHORT', { item, target, gained: have, count, killed: p.killed })
+    if (have < count) throw fail('HUNT_SHORT', { item, target, gained: have, count, killed: p.killed, ...(nether && { nether }), ...(!p.stood && { noSpot: true }) })
     return { item, target, gained: have, killed: p.killed }
   }
 
@@ -282,22 +282,50 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
     const { evidence } = await c.act('explore', { find: 'warped_forest', radius: 128 }, { budget: undefined }).catch(lost)
     const pos = evidence?.pos?.map(Math.floor)
     if (!pos) return
-    await travel(c, { pos, range: 4 }).catch(lost)
+    await travel(c, { pos, range: 1 }).catch(lost) // all the way: the last steps can lie in a tunnel
     if (!known) c.memory.setWaypoint?.(FOREST, pos, 'the_nether')
   }
 
+  /** The ground around her, and the nearest of them if she can see any. */
+  async function around(c, target) {
+    const at = (await c.state()).pos.map(Math.floor)
+    const r = await c.ctx.bridge.look(`/blocks?from=${at.map((v, i) => v - (i === 1 ? BELOW : LOOK))}&to=${at.map((v, i) => v + (i === 1 ? BELOW : LOOK))}&states=1`)
+    if (!r?.ok) throw fail('BODY_OFFLINE')
+    const seen = await c.ctx.bridge.look('/entities?range=64')
+    const [near] = (seen?.ok ? seen.entities : []).filter(e => e.type === target && e.pos).sort((a, b) => a.dist - b.dist)
+    return { at, blocks: r, near: near?.pos }
+  }
+
+  /** Where she has not been yet, only over ground she can walk on: in the Nether a bridge leads out over lava. False when there is nothing left. */
+  async function moveOn(c, target) {
+    const { at, blocks, near } = await around(c, target)
+    const been = c.progress.been
+    const room = p => Math.min(...been.map(q => dist(p, q)), dist(p, at))
+    const far = (reachFrom(blocks, at) ?? []).filter(p => room(p) >= FURTHER)
+    if (!far.length) return false
+    const [pos] = near ? far.sort((a, b) => dist(a, near) - dist(b, near)) : far.sort((a, b) => room(b) - room(a))
+    try {
+      await c.act('goto', { pos, range: 1 }, { timeoutSec: LEG_SEC })
+    } catch (e) {
+      if (!nothingHere(e)) throw e
+    }
+    return true
+  }
+
   /** Returns where to stand, or null when there is no even ground here. */
-  async function putUp(c) {
+  async function putUp(c, target) {
     const p = c.progress
     await takeDown(c) // one from before a stop
-    const s = await c.state()
-    const at = s.pos.map(Math.floor)
-    const r = await c.ctx.bridge.look(`/blocks?from=${at.map((v, i) => v - (i === 1 ? 4 : LOOK))}&to=${at.map((v, i) => v + (i === 1 ? 7 : LOOK))}&states=1`)
-    if (!r?.ok) throw fail('BODY_OFFLINE')
-    const spot = coverSpot(r, at)
+    let item = blockOf(await c.state())
+    if (!item) { // used up on the way
+      item = (await c.state())?.dim === 'the_nether' ? 'netherrack' : 'cobblestone'
+      if (item === 'netherrack') await c.act('gather', { blocks: [item], item, count: COVER_NEEDS })
+      else await obtain(c, { item, count: COVER_NEEDS })
+    }
+    const { at, blocks, near } = await around(c, target)
+    p.been = [...(p.been ?? []), at]
+    const spot = coverSpot(blocks, at, { to: near ?? at, not: p.bad ?? [] })
     if (!spot) return null
-    const item = blockOf(s)
-    if (!item) throw fail('MISSING_MATERIAL', { need: [{ item: 'cobblestone', count: COVER_NEEDS }] })
     try {
       for (const pos of spot.place) {
         p.placed.push(pos) // first, so that a stop in between does not leave it standing
@@ -306,6 +334,7 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
       }
     } catch (e) {
       if (!(e instanceof ActionError)) throw e
+      p.bad = [...(p.bad ?? []), spot.center]
       await takeDown(c)
       return null
     }

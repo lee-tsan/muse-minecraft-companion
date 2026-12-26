@@ -21,11 +21,11 @@ function land({ solid = p => p[1] < 64, put = new Map() } = {}) {
   }
   return { put, name, look }
 }
-const view = l => l.look('/blocks?from=-12,60,-12&to=12,71,12')
+const view = l => l.look('/blocks?from=-28,60,-28&to=28,68,28')
 
 test('the roof: three by three, two high, and every block has one to hold on to', () => {
   const l = land({ solid: p => p[1] < 64 && !(Math.abs(p[0]) < 4 && Math.abs(p[2]) < 4) || p[0] === 9 && p[1] < 70 })
-  const { center, place } = coverSpot(view(l), [0, 64, 0])
+  const { center, place } = coverSpot(view(l), [-6, 64, 0])
   assert.equal(place.length, COVER_NEEDS)
   for (const p of place) {
     assert.equal(l.name(p), 'air')
@@ -38,12 +38,12 @@ test('the roof: three by three, two high, and every block has one to hold on to'
   assert.equal(coverSpot(view(land({ solid: p => p[1] < 64 && (p[0] + p[2]) % 2 === 0 })), [0, 64, 0]), null)
 })
 
-function hunter({ dim = 'overworld', stopAt = null, forest = true } = {}) {
-  const l = land()
+function hunter({ dim = 'overworld', stopAt = null, forest = true, solid } = {}) {
+  const l = land({ solid })
   const w = { l, pos: [0, 64, 0], dim, inv: { cobblestone: 20 }, fights: [], trips: [], waypoints: {}, mobs: 4, said: [], hp: 20 }
   const refuse = code => { throw new ActionError({ code, action: 'ask_player', evidence: {} }) }
   w.c = {
-    progress: {}, ctx: { bridge: { protocol: 8, look: async path => (path.startsWith('/entities') ? { ok: true, entities: [] } : l.look(path)) }, check() {} }, pickUpMs: 1,
+    progress: {}, ctx: { bridge: { protocol: 8, look: async path => (path.startsWith('/entities') ? { ok: true, entities: w.seen ?? [] } : l.look(path)) }, check() {} }, pickUpMs: 1,
     memory: { world: { waypoints: w.waypoints }, setWaypoint: (n, pos, d) => { w.waypoints[n] = { pos, dim: d } } },
     saveProgress() {}, tell: s => w.said.push(s), budget: () => undefined,
     state: async () => ({ pos: w.pos, dim: w.dim, hp: w.hp, food: 20, inv: { ...w.inv } }),
@@ -57,11 +57,14 @@ function hunter({ dim = 'overworld', stopAt = null, forest = true } = {}) {
         if (stopAt === l.put.size) { stopAt = null; refuse('CANCELLED') }
         l.put.set(key(a.pos), a.item)
         w.inv[a.item]--
+      } else if (cmd === 'gather') {
+        assert.equal(w.dim, 'the_nether')
+        w.inv[a.item] = (w.inv[a.item] ?? 0) + a.count
       } else if (cmd === 'dig_block') {
         w.inv[l.put.get(key(a.pos))]++
         l.put.delete(key(a.pos))
       } else if (cmd === 'attack') {
-        assert.deepEqual([a.hold, l.name([w.pos[0], w.pos[1] + 2, w.pos[2]])], [true, 'cobblestone'])
+        assert.deepEqual([a.hold, l.name([w.pos[0], w.pos[1] + 2, w.pos[2]])], [true, w.inv.netherrack == null ? 'cobblestone' : 'netherrack'])
         if (!w.mobs) refuse('NO_TARGET')
         w.mobs--
         w.fights.push(a)
@@ -113,4 +116,37 @@ test('a place the player marked near the forest: she walks there first and looks
   }
   assert.equal((await hunt(w, 2)).gained, 2)
   assert.deepEqual([seen, Object.keys(w.waypoints)], [[[70, 64, 70]], ['家', '緋紅森林', '藍色森林']])
+})
+
+test('only ground she can walk to, away from lava: not the roof of a tunnel, not a ledge', () => {
+  // A tunnel with a floor at 63 and a roof at 67 that is wide and flat on top; it opens onto good ground at x 15
+  const tunnel = p => p[0] < 15 ? p[1] === 63 || p[1] === 67 || Math.abs(p[2]) > 1 && p[1] < 68 : p[1] < 64
+  const { center } = coverSpot(view(land({ solid: tunnel })), [0, 64, 0])
+  assert.ok(center[0] >= 15 && center[1] === 64, key(center))
+  const ledge = land({ solid: p => p[1] === 63 && Math.abs(p[2]) < 3 })
+  assert.equal(coverSpot(view(ledge), [0, 64, 0]), null)
+  const shore = land()
+  for (let z = -28; z <= 28; z++) shore.put.set(key([4, 63, z]), 'lava')
+  const spot = coverSpot(view(shore), [0, 64, 0])
+  assert.ok(spot.center[0] < 0, key(spot.center))
+  assert.notDeepEqual(coverSpot(view(land()), [0, 64, 0], { not: [[0, 64, 0]] }).center, [0, 64, 0])
+  assert.ok(coverSpot(view(land()), [0, 64, 0], { to: [20, 64, 0] }).center[0] > 15)
+})
+
+test('no place for a roof: she builds no bridge, uses no stone and comes back', async () => {
+  const w = hunter({ solid: p => p[1] === 63 && (Math.abs(p[2]) < 2 || p[0] < 50) })
+  const e = await hunt(w, 3).then(() => null, x => x)
+  assert.deepEqual([e.err.code, w.dim, w.inv.cobblestone, w.fights.length], ['HUNT_SHORT', 'overworld', 20, 0])
+  assert.match(explain(e.err), /沒有平坦又離岩漿夠遠的地方/)
+})
+
+test('stones used up on the way: she digs what is there', async () => {
+  const w = hunter()
+  const act = w.c.act
+  w.c.act = async (cmd, a, o) => {
+    if (cmd === 'explore') w.inv.cobblestone = 3
+    return act(cmd, a, o)
+  }
+  assert.equal((await hunt(w, 2)).gained, 2)
+  assert.deepEqual([w.inv.netherrack, w.inv.cobblestone, w.l.put.size], [11, 3, 0])
 })
