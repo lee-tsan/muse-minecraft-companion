@@ -13,6 +13,7 @@ import { enchantText } from '../gear.js'
 import { storageSkills } from './storage.js'
 import { lootSkills } from './loot.js'
 import { villageSkills } from './village.js'
+import { shutGates } from './gates.js'
 
 const OBTAIN_SEC = 25
 const OBTAIN_RANGE = 16
@@ -608,10 +609,11 @@ async function lacking(act, codes, fix) {
     return (await act()).evidence
   }
 }
+const PENS = new Set(['breed', 'shear', 'milk'])
 function lifeSkill(cmd, run) {
   skills[cmd] = async (c, a) => {
     if (!life(c)) throw fail('LIFE_UNSUPPORTED')
-    return run(c, a)
+    return PENS.has(cmd) ? shutGates(c, () => run(c, a)) : run(c, a)
   }
 }
 lifeSkill('breed', async (c, a) => {
