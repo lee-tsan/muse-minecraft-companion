@@ -594,7 +594,7 @@ skills.sort_chests = async (c, a) => {
 }
 
 Object.assign(skills, storageSkills({ useChest, walk, obtain: (c, a) => skills.obtain(c, a), place: (c, a) => skills.place_block(c, a) }))
-Object.assign(skills, lootSkills({ walk, pickUp }))
+Object.assign(skills, lootSkills({ walk, pickUp, obtain: (c, a) => skills.obtain(c, a), travel: (c, a) => skills.goto(c, a) }))
 
 /** From protocol 6 on: animals, fishing, standing guard, picking things up and looking for structures. */
 const life = c => (c.ctx.bridge?.protocol ?? 1) >= 6

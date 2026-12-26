@@ -15,8 +15,8 @@ import { Tracer } from '../orchestrator/tracer.js'
 import { FakeBody } from './fakeBody.js'
 import { tempDir, until } from './helpers.js'
 
-async function setup(t) {
-  const body = await new FakeBody({ protocol: 7, stepMs: 1 }).listen()
+async function setup(t, protocol = 7) {
+  const body = await new FakeBody({ protocol, stepMs: 1 }).listen()
   const bridge = new BridgeClient({ host: '127.0.0.1', port: body.port, token: body.token, retryDelaysMs: [10, 20], reconnectMs: [10, 50], checkMs: 100 })
   const caps = loadCapabilities('vanilla')
   const llm = { chatJson: async () => ({ data: { route: 'chat', ack: '嗯嗯', calls: [] }, ms: 0 }) }
@@ -40,7 +40,7 @@ async function setup(t) {
     return c ? `${c.name}[facing=north,type=single]` : p[1] < 64 ? 'stone' : 'air'
   }
   bridge.start()
-  await until(() => !arbiter.offline && bridge.protocol === 7)
+  await until(() => !arbiter.offline && bridge.protocol === protocol)
   const heard = re => until(() => body.said.find(s => re.test(s)), 8000, `someone to say ${re}; said: ${body.said.join(' | ')}`)
   const chest = (pos, items) => body.addChest(pos, items, { slots: 27 })
   const total = () => {
@@ -385,5 +385,15 @@ test('"停" while she waits for an answer takes the question back', async t => {
   await heard(/^好，我不動/)
   body.chat('Player1', '多慧，繼續')
   await heard(/^現在沒有做到一半的事/)
+  assert.equal(body.started.length, 0)
+})
+
+test('pearls with a body that can hold its place: she asks before she goes to the Nether', async t => {
+  const { body, heard } = await setup(t, 8)
+  Object.assign(body.world.inv, { diamond_sword: 1, iron_helmet: 1, iron_chestplate: 1, iron_leggings: 1, iron_boots: 1, bread: 5 })
+  body.chat('Player1', '多慧，去打五個珍珠')
+  await heard(/^我會走傳送門去地獄的扭曲森林.*可以嗎？說「好」我就去/)
+  body.chat('Player1', '不要')
+  await heard(/先不去/)
   assert.equal(body.started.length, 0)
 })

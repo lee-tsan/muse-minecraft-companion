@@ -3,6 +3,7 @@
 import { ActionError, fail } from '../errors.js'
 import { countOf } from '../items.js'
 import { dist } from '../memory.js'
+import { COVER_BLOCKS, COVER_NEEDS, coverSpot } from '../cover.js'
 import { DROPS } from '../loot.js'
 
 const RING = 56
@@ -28,140 +29,273 @@ const PUMPKIN = 'carved_pumpkin' // with this on her head endermen do not mind b
 
 const nothingHere = e => e instanceof ActionError && /^(NO_TARGET|NAV_|TIMEOUT)/.test(e.err.code)
 
-export const lootSkills = ({ walk, pickUp }) => ({
-  async hunt_item(c, { item, count = 1 }) {
-    const target = DROPS[item]
-    if (!target) throw fail('NO_DROP', { item })
+/** From protocol 8 on the body can fight without leaving its place, tells who is angry, and finds a warped forest. */
+const holds = c => (c.ctx.bridge?.protocol ?? 1) >= 8
+const FOREST = '扭曲森林'
+const SPOTS = 8 // places where she puts up a cover before she gives up
+const LOOK = 12
+const HOLD_SEC = 60
+const FURTHER = 40
+
+/** Eats and waits until she is fit for a fight. Fails when that does not happen: another fight would kill her. */
+async function rest(c, { item, got, attacked = async () => null }) {
+  const until = Date.now() + (c.restMs ?? REST_SEC * 1000)
+  for (let ate = false, told = false; ;) {
+    const now = await c.state()
+    if (!(now?.hp < FIT) || await attacked(now)) return
+    if (!told) c.tell('我先補一下血再打')
+    told = true
+    if (Date.now() > until) throw fail('TOO_WEAK', { item, gained: await got(), hp: Math.round(now.hp) })
+    if (!ate && now.food < 20) {
+      ate = true
+      await c.act('eat', {}).catch(e => { if (!(e instanceof ActionError)) throw e })
+    } else {
+      await new Promise(resolve => setTimeout(resolve, Math.min(1000, c.restMs ?? 1000)))
+      ate = now.food >= 18 // hungry again: healing takes food
+      c.ctx.check()
+    }
+  }
+}
+
+export function lootSkills({ walk, pickUp, obtain, travel }) {
+  return {
+    async hunt_item(c, { item, count = 1, nether }) {
+      const target = DROPS[item]
+      if (!target) throw fail('NO_DROP', { item })
+      if (target === 'enderman' && holds(c)) return fromCover(c, { item, target, count, nether })
+      const p = c.progress
+      const s = await c.state()
+      p.had ??= countOf(s?.inv, item)
+      p.start ??= s?.pos?.map(Math.floor)
+      p.dim ??= s?.dim
+      p.killed ??= 0
+      p.legs ??= 0
+      p.empty ??= 0
+      c.saveProgress()
+      const careful = ALWAYS_ALONE.has(target)
+
+      /** The nearest one that stands alone. False when there are only groups, undefined when none is there. */
+      const pick = async () => {
+        const r = await c.ctx.bridge.look?.('/entities?range=160')
+        if (!r?.ok) return target
+        const all = r.entities.filter(e => e.type === target && !e.refuse)
+        if (!all.length) return undefined
+        if (all.some(e => !e.pos || !e.uuid)) return target
+        return all.filter(e => !all.some(o => o !== e && dist(o.pos, e.pos) <= CROWD)).sort((a, b) => a.dist - b.dist)[0]?.uuid ?? false
+      }
+
+      /** Whether to let go of this one, asked during the fight. */
+      const letGo = uuid => async () => {
+        const r = await c.ctx.bridge.look('/entities?range=48')
+        const all = r?.ok ? r.entities.filter(e => e.type === target && e.pos) : []
+        const it = all.find(e => e.uuid === uuid)
+        return it && all.some(o => o !== it && dist(o.pos, it.pos) <= TOO_NEAR) ? 'crowd' : null
+      }
+
+      /** Set to the one that is hitting her while she rests or walks away. It has to be fought, whatever stands around it. */
+      let onHer = null
+      const underAttack = () => {
+        let last = null
+        return async ({ hp }) => {
+          const hit = last !== null && hp < last - BLOW
+          last = hp
+          if (!hit) return null
+          const r = await c.ctx.bridge.look('/entities?range=16')
+          const it = r?.ok && r.entities.filter(e => e.type === target && e.uuid && e.dist <= CLOSE).sort((a, b) => a.dist - b.dist)[0]
+          if (it) onHer = it.uuid
+          return it ? 'attacked' : null
+        }
+      }
+
+      const wear = async id => c.act('equip', { item: id }).catch(e => { if (!(e instanceof ActionError)) throw e })
+      if (target === 'enderman' && s?.inv?.[PUMPKIN] && !p.helmet) {
+        p.helmet = s.armor?.find(id => /_helmet$/.test(id)) ?? 'none'
+        c.saveProgress()
+        await wear(PUMPKIN)
+      }
+
+      const got = async () => Math.max(0, countOf((await c.state())?.inv, item) - p.had)
+
+      let have
+      while ((have = await got()) < count && p.killed < MAX_KILLS) {
+        let from = null
+        try {
+          let one = target
+          if (careful) {
+            if (!onHer) await rest(c, { item, got, attacked: underAttack() })
+            one = onHer ?? await pick()
+            p.crowd = one === false
+            if (!one) throw fail('NO_TARGET', { target })
+            from = (await c.state())?.pos?.map(Math.floor)
+          }
+          // Arrows never hit an enderman
+          const { evidence } = await c.act('attack', { target: one, count: 1, ...(target === 'enderman' && { weapon: 'melee' }) }, { timeoutSec: FIGHT_SEC, brave: true, ...(one !== target && one !== onHer && { stopWhen: letGo(one) }) })
+          onHer = null
+          p.killed++
+          p.empty = 0
+          c.saveProgress()
+          await pickUp(c, evidence?.onGround)
+          continue
+        } catch (e) {
+          onHer = null
+          if (e instanceof ActionError && e.err.code === 'PULLED_BACK') {
+            // Back to where she stood: if it comes after her, it is alone there
+            p.crowd = true
+            p.empty++
+            c.saveProgress()
+            if (from) await tryWalk(from, 2, 30, true)
+            if (p.empty < EMPTY_LEGS) continue
+          } else if (!nothingHere(e)) throw e
+        }
+        if (!p.start || p.empty >= EMPTY_LEGS || p.legs >= MAX_LEGS) break
+        const words = p.crowd ? '牠們都擠在一起，我在周圍找落單的' : '附近沒看到，我在周圍繞一繞找'
+        if (p.told !== words) c.tell(words)
+        p.told = words
+        const angle = 2 * Math.PI * (p.legs++ % CORNERS) / CORNERS
+        p.empty++
+        c.saveProgress()
+        const y = Math.floor((await c.state())?.pos?.[1] ?? p.start[1])
+        await tryWalk([Math.round(p.start[0] + RING * Math.cos(angle)), y, Math.round(p.start[2] + RING * Math.sin(angle))], 16)
+      }
+      if (p.start && (p.legs || p.killed)) {
+        const now = await c.state()
+        if (now?.pos && now.dim === p.dim && Math.hypot(now.pos[0] - p.start[0], now.pos[2] - p.start[2]) > 24) await tryWalk(p.start, 4, 300)
+      }
+      if (p.helmet && p.helmet !== 'none') await wear(p.helmet)
+      if (have < count) throw fail('HUNT_SHORT', { item, target, gained: have, count, killed: p.killed, ...(p.crowd && { crowd: true }) })
+      return { item, target, gained: have, killed: p.killed }
+
+      /** A corner in a lake or inside a hill is no reason to stop looking. */
+      async function tryWalk(pos, range, timeoutSec = LEG_SEC, brave = false) {
+        try {
+          await walk(c, { pos, range }, { timeoutSec, budget: undefined, ...(brave && { brave, stopWhen: underAttack() }) })
+        } catch (e) {
+          if (!nothingHere(e) && !(onHer && e instanceof ActionError)) throw e
+        }
+      }
+    },
+  }
+
+  /** Pearls the player's way: in the warped forest, from under a roof that endermen are too tall for. */
+  async function fromCover(c, { item, target, count, nether }) {
     const p = c.progress
     const s = await c.state()
     p.had ??= countOf(s?.inv, item)
     p.start ??= s?.pos?.map(Math.floor)
     p.dim ??= s?.dim
     p.killed ??= 0
-    p.legs ??= 0
-    p.empty ??= 0
+    p.spots ??= 0
+    p.placed ??= []
     c.saveProgress()
-    const careful = ALWAYS_ALONE.has(target)
-
-    /** The nearest one that stands alone. False when there are only groups, undefined when none is there. */
-    const pick = async () => {
-      const r = await c.ctx.bridge.look?.('/entities?range=160')
-      if (!r?.ok) return target
-      const all = r.entities.filter(e => e.type === target && !e.refuse)
-      if (!all.length) return undefined
-      if (all.some(e => !e.pos || !e.uuid)) return target
-      return all.filter(e => !all.some(o => o !== e && dist(o.pos, e.pos) <= CROWD)).sort((a, b) => a.dist - b.dist)[0]?.uuid ?? false
-    }
-
-    /** Whether to let go of this one, asked during the fight. */
-    const letGo = uuid => async () => {
-      const r = await c.ctx.bridge.look('/entities?range=48')
-      const all = r?.ok ? r.entities.filter(e => e.type === target && e.pos) : []
-      const it = all.find(e => e.uuid === uuid)
-      return it && all.some(o => o !== it && dist(o.pos, it.pos) <= TOO_NEAR) ? 'crowd' : null
-    }
-
-    /** Set to the one that is hitting her while she rests or walks away. It has to be fought, whatever stands around it. */
-    let onHer = null
-    const underAttack = () => {
-      let last = null
-      return async ({ hp }) => {
-        const hit = last !== null && hp < last - BLOW
-        last = hp
-        if (!hit) return null
-        const r = await c.ctx.bridge.look('/entities?range=16')
-        const it = r?.ok && r.entities.filter(e => e.type === target && e.uuid && e.dist <= CLOSE).sort((a, b) => a.dist - b.dist)[0]
-        if (it) onHer = it.uuid
-        return it ? 'attacked' : null
-      }
-    }
-
-    /** Eats and waits until she is fit for a fight. Fails when that does not happen: another fight would kill her. */
-    const rest = async () => {
-      const until = Date.now() + (c.restMs ?? REST_SEC * 1000)
-      const attacked = underAttack()
-      for (let ate = false, told = false; ;) {
-        const now = await c.state()
-        if (!(now?.hp < FIT) || await attacked(now)) return
-        if (!told) c.tell('我先補一下血再打')
-        told = true
-        if (Date.now() > until) throw fail('TOO_WEAK', { item, gained: await got(), hp: Math.round(now.hp) })
-        if (!ate && now.food < 20) {
-          ate = true
-          await c.act('eat', {}).catch(e => { if (!(e instanceof ActionError)) throw e })
-        } else {
-          await new Promise(resolve => setTimeout(resolve, Math.min(1000, c.restMs ?? 1000)))
-          ate = now.food >= 18 // hungry again: healing takes food
-          c.ctx.check()
-        }
-      }
-    }
-
-    const wear = async id => c.act('equip', { item: id }).catch(e => { if (!(e instanceof ActionError)) throw e })
-    if (target === 'enderman' && s?.inv?.[PUMPKIN] && !p.helmet) {
-      p.helmet = s.armor?.find(id => /_helmet$/.test(id)) ?? 'none'
-      c.saveProgress()
-      await wear(PUMPKIN)
-    }
-
     const got = async () => Math.max(0, countOf((await c.state())?.inv, item) - p.had)
+    const angry = async () => {
+      const r = await c.ctx.bridge.look('/entities?range=24')
+      return !!r?.ok && r.entities.some(e => e.type === target && e.angry)
+    }
 
+    if (await got() < count) {
+      if (!blockOf(s)) await obtain(c, { item: 'cobblestone', count: COVER_NEEDS })
+      if (nether) await toForest(c)
+    }
     let have
-    while ((have = await got()) < count && p.killed < MAX_KILLS) {
-      let from = null
-      try {
-        let one = target
-        if (careful) {
-          if (!onHer) await rest()
-          one = onHer ?? await pick()
-          p.crowd = one === false
-          if (!one) throw fail('NO_TARGET', { target })
-          from = (await c.state())?.pos?.map(Math.floor)
+    while ((have = await got()) < count && p.spots < SPOTS && p.killed < MAX_KILLS) {
+      const center = await putUp(c)
+      if (center) {
+        await rest(c, { item, got })
+        await c.act('goto', { pos: center, range: 0 })
+        for (;;) {
+          try {
+            const { evidence } = await c.act('attack', { target, count: 1, weapon: 'melee', hold: true, waitSec: HOLD_SEC }, { timeoutSec: FIGHT_SEC, brave: true })
+            p.killed++
+            p.dry = 0
+            c.saveProgress()
+            if (await angry()) continue // out there it would have her
+            await pickUp(c, evidence?.onGround)
+            if (await got() >= count || p.killed >= MAX_KILLS) break
+            await rest(c, { item, got })
+            await c.act('goto', { pos: center, range: 0 })
+          } catch (e) {
+            if (!nothingHere(e)) throw e
+            break
+          }
         }
-        // Arrows never hit an enderman
-        const { evidence } = await c.act('attack', { target: one, count: 1, ...(target === 'enderman' && { weapon: 'melee' }) }, { timeoutSec: FIGHT_SEC, brave: true, ...(one !== target && one !== onHer && { stopWhen: letGo(one) }) })
-        onHer = null
-        p.killed++
-        p.empty = 0
-        c.saveProgress()
-        await pickUp(c, evidence?.onGround)
-        continue
-      } catch (e) {
-        onHer = null
-        if (e instanceof ActionError && e.err.code === 'PULLED_BACK') {
-          // Back to where she stood: if it comes after her, it is alone there
-          p.crowd = true
-          p.empty++
-          c.saveProgress()
-          if (from) await tryWalk(from, 2, 30, true)
-          if (p.empty < EMPTY_LEGS) continue
-        } else if (!nothingHere(e)) throw e
+        await takeDown(c)
+        if (await got() >= count) continue
       }
-      if (!p.start || p.empty >= EMPTY_LEGS || p.legs >= MAX_LEGS) break
-      const words = p.crowd ? '牠們都擠在一起，我在周圍找落單的' : '附近沒看到，我在周圍繞一繞找'
-      if (p.told !== words) c.tell(words)
-      p.told = words
-      const angle = 2 * Math.PI * (p.legs++ % CORNERS) / CORNERS
-      p.empty++
+      p.spots++
       c.saveProgress()
-      const y = Math.floor((await c.state())?.pos?.[1] ?? p.start[1])
-      await tryWalk([Math.round(p.start[0] + RING * Math.cos(angle)), y, Math.round(p.start[2] + RING * Math.sin(angle))], 16)
+      if (p.spots >= SPOTS) break
+      const at = (await c.state())?.pos ?? p.start
+      const angle = 2 * Math.PI * p.spots / SPOTS
+      await c.act('goto', { pos: [Math.round(at[0] + FURTHER * Math.cos(angle)), Math.floor(at[1]), Math.round(at[2] + FURTHER * Math.sin(angle))], range: 12 }).catch(e => { if (!nothingHere(e)) throw e })
     }
-    if (p.start && (p.legs || p.killed)) {
-      const now = await c.state()
-      if (now?.pos && now.dim === p.dim && Math.hypot(now.pos[0] - p.start[0], now.pos[2] - p.start[2]) > 24) await tryWalk(p.start, 4, 300)
-    }
-    if (p.helmet && p.helmet !== 'none') await wear(p.helmet)
-    if (have < count) throw fail('HUNT_SHORT', { item, target, gained: have, count, killed: p.killed, ...(p.crowd && { crowd: true }) })
+    await takeDown(c)
+    if (p.start) await travel(c, { pos: p.start, range: 4, ...(p.dim && { dim: p.dim }) })
+    if (have < count) throw fail('HUNT_SHORT', { item, target, gained: have, count, killed: p.killed })
     return { item, target, gained: have, killed: p.killed }
+  }
 
-    /** A corner in a lake or inside a hill is no reason to stop looking. */
-    async function tryWalk(pos, range, timeoutSec = LEG_SEC, brave = false) {
-      try {
-        await walk(c, { pos, range }, { timeoutSec, budget: undefined, ...(brave && { brave, stopWhen: underAttack() }) })
-      } catch (e) {
-        if (!nothingHere(e) && !(onHer && e instanceof ActionError)) throw e
+  function blockOf(s) {
+    return COVER_BLOCKS.find(id => (s?.inv?.[id] ?? 0) >= COVER_NEEDS)
+  }
+
+  async function toForest(c) {
+    const known = c.memory.findWaypoint?.(FOREST)
+    const here = await c.state()
+    if (here?.dim !== 'the_nether') await travel(c, { dim: 'the_nether', ...(known && { pos: known.pos, range: 8 }) })
+    else if (known) await travel(c, { pos: known.pos, range: 8 })
+    if (known) return
+    c.tell(`到地獄了，我找一下${FOREST}`)
+    const { evidence } = await c.act('explore', { find: 'warped_forest' }, { budget: undefined })
+    const pos = evidence?.pos?.map(Math.floor)
+    if (!pos) return
+    await travel(c, { pos, range: 4 })
+    c.memory.setWaypoint?.(FOREST, pos, 'the_nether')
+  }
+
+  /** Returns where to stand, or null when there is no even ground here. */
+  async function putUp(c) {
+    const p = c.progress
+    await takeDown(c) // one from before a stop
+    const s = await c.state()
+    const at = s.pos.map(Math.floor)
+    const r = await c.ctx.bridge.look(`/blocks?from=${at.map((v, i) => v - (i === 1 ? 4 : LOOK))}&to=${at.map((v, i) => v + (i === 1 ? 7 : LOOK))}&states=1`)
+    if (!r?.ok) throw fail('BODY_OFFLINE')
+    const spot = coverSpot(r, at)
+    if (!spot) return null
+    const item = blockOf(s)
+    if (!item) throw fail('MISSING_MATERIAL', { need: [{ item: 'cobblestone', count: COVER_NEEDS }] })
+    try {
+      for (const pos of spot.place) {
+        p.placed.push(pos) // first, so that a stop in between does not leave it standing
+        c.saveProgress()
+        await c.act('place_block', { item, pos })
       }
+    } catch (e) {
+      if (!(e instanceof ActionError)) throw e
+      await takeDown(c)
+      return null
     }
-  },
-})
+    return spot.center
+  }
+
+  /** Takes back what she put there, the last one first. */
+  async function takeDown(c) {
+    const p = c.progress
+    while (p.placed.length) {
+      const pos = p.placed.at(-1)
+      const r = await c.ctx.bridge.look(`/blocks?from=${pos}&to=${pos}&states=1`)
+      const there = r?.palette?.[r.data?.[0] ?? 0]?.match(/^[^[]+/)?.[0]
+      if (COVER_BLOCKS.includes(there)) {
+        try {
+          const { evidence } = await c.act('dig_block', { pos })
+          await pickUp(c, evidence?.onGround)
+        } catch (e) {
+          if (!(e instanceof ActionError)) throw e
+        }
+      }
+      p.placed.pop()
+      c.saveProgress()
+    }
+  }
+}

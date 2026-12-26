@@ -1,0 +1,89 @@
+// Endermen from under a low roof: where it can stand, and that nothing of it stays behind.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { COVER_NEEDS, coverSpot } from '../orchestrator/cover.js'
+import { ActionError } from '../orchestrator/errors.js'
+import { runSkill } from '../orchestrator/skills/index.js'
+
+const key = p => p.join()
+/** ground at y 63 with a pit and a wall; what is put there lies in `put` */
+function land({ solid = p => p[1] < 64, put = new Map() } = {}) {
+  const name = p => put.get(key(p)) ?? (solid(p) ? 'warped_nylium' : 'air')
+  const look = path => {
+    const [, from, to] = path.match(/from=([-\d,]+)&to=([-\d,]+)/).map(x => x.split(',').map(Number))
+    const size = to.map((v, i) => v - from[i] + 1), palette = [], data = []
+    for (let y = from[1]; y <= to[1]; y++) for (let z = from[2]; z <= to[2]; z++) for (let x = from[0]; x <= to[0]; x++) {
+      const n = name([x, y, z])
+      if (!palette.includes(n)) palette.push(n)
+      data.push(palette.indexOf(n))
+    }
+    return { ok: true, from, size, palette, data }
+  }
+  return { put, name, look }
+}
+const view = l => l.look('/blocks?from=-12,60,-12&to=12,71,12')
+
+test('the roof: three by three, two high, and every block has one to hold on to', () => {
+  const l = land({ solid: p => p[1] < 64 && !(Math.abs(p[0]) < 4 && Math.abs(p[2]) < 4) || p[0] === 9 && p[1] < 70 })
+  const { center, place } = coverSpot(view(l), [0, 64, 0])
+  assert.equal(place.length, COVER_NEEDS)
+  for (const p of place) {
+    assert.equal(l.name(p), 'air')
+    assert.ok([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(d => l.name(p.map((v, i) => v + d[i])) !== 'air'), key(p))
+    l.put.set(key(p), 'cobblestone')
+  }
+  for (const [x, z] of [[-1, -1], [0, 0], [1, 1], [0, 1]]) assert.equal(l.name([center[0] + x, center[1] + 2, center[2] + z]), 'cobblestone')
+  assert.deepEqual([0, 1].map(y => l.name([center[0], center[1] + y, center[2]])), ['air', 'air'])
+  for (const x of [-1, 0, 1]) for (const z of [-1, 0, 1]) assert.equal(l.name([center[0] + x, 63, center[2] + z]), 'warped_nylium')
+  assert.equal(coverSpot(view(land({ solid: p => p[1] < 64 && (p[0] + p[2]) % 2 === 0 })), [0, 64, 0]), null)
+})
+
+function hunter({ dim = 'overworld', stopAt = null } = {}) {
+  const l = land()
+  const w = { l, pos: [0, 64, 0], dim, inv: { cobblestone: 20 }, fights: [], trips: [], waypoints: {}, mobs: 4, said: [], hp: 20 }
+  const refuse = code => { throw new ActionError({ code, action: 'ask_player', evidence: {} }) }
+  w.c = {
+    progress: {}, ctx: { bridge: { protocol: 8, look: async path => (path.startsWith('/entities') ? { ok: true, entities: [] } : l.look(path)) }, check() {} }, pickUpMs: 1,
+    memory: { findWaypoint: n => w.waypoints[n] && { name: n, ...w.waypoints[n] }, setWaypoint: (n, pos, d) => { w.waypoints[n] = { pos, dim: d } } },
+    saveProgress() {}, tell: s => w.said.push(s), budget: () => undefined,
+    state: async () => ({ pos: w.pos, dim: w.dim, hp: w.hp, food: 20, inv: { ...w.inv } }),
+    async act(cmd, a) {
+      if (cmd === 'goto') {
+        if (a.dim) { w.trips.push(a.dim); w.dim = a.dim }
+        if (a.pos) w.pos = a.pos
+      } else if (cmd === 'explore') return { evidence: { pos: [100, 64, 100] } }
+      else if (cmd === 'place_block') {
+        if (stopAt === l.put.size) { stopAt = null; refuse('CANCELLED') }
+        l.put.set(key(a.pos), a.item)
+        w.inv[a.item]--
+      } else if (cmd === 'dig_block') {
+        w.inv[l.put.get(key(a.pos))]++
+        l.put.delete(key(a.pos))
+      } else if (cmd === 'attack') {
+        assert.deepEqual([a.hold, l.name([w.pos[0], w.pos[1] + 2, w.pos[2]])], [true, 'cobblestone'])
+        if (!w.mobs) refuse('NO_TARGET')
+        w.mobs--
+        w.fights.push(a)
+        w.inv.ender_pearl = (w.inv.ender_pearl ?? 0) + 1
+        return { evidence: { killed: 1, onGround: [] } }
+      }
+      return { evidence: {} }
+    },
+  }
+  return w
+}
+const hunt = (w, count) => runSkill(w.c, { cmd: 'hunt_item', args: { item: 'ender_pearl', count, nether: true } })
+
+test('to the warped forest, under the roof, back again, and the roof is gone', async () => {
+  const w = hunter()
+  assert.equal((await hunt(w, 3)).gained, 3)
+  assert.deepEqual(w.trips, ['the_nether', 'overworld'])
+  assert.deepEqual([w.l.put.size, w.inv.cobblestone, w.pos], [0, 20, [0, 64, 0]])
+  assert.deepEqual(w.waypoints['扭曲森林'], { pos: [100, 64, 100], dim: 'the_nether' })
+})
+
+test('too few of them: she moves on, and takes the roof down everywhere', async () => {
+  const w = hunter({ dim: 'the_nether', stopAt: 5 })
+  const e = await hunt(w, 9).then(() => null, x => x)
+  assert.deepEqual([e.err.code, e.err.evidence.gained, w.l.put.size, w.inv.cobblestone], ['HUNT_SHORT', 4, 0, 20])
+})

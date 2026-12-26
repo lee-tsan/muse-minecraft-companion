@@ -483,11 +483,18 @@ export class Brain {
       case 'guard': return calls('guard', { player: sender }, '好，我跟著你，你打什麼我就跟著打')
       case 'gifts': return this.say(await this.giftAdvice(sender), sender)
       case 'loot': {
-        const go = () => this.#doCalls([{ cmd: 'hunt_item', args: { item, count } }, ...(give ? [{ cmd: 'give_item', args: { player: sender, item, count } }] : [])], ctx)
-        const risk = huntRisk(item, await this.bridge.state())
+        const state = await this.bridge.state()
+        // The player's way: under a low roof in the warped forest. An older body cannot stand still and fight
+        const roof = DROPS[item] === 'enderman' && this.bridge.protocol >= 8
+        const nether = roof && state?.dim !== 'the_end'
+        const go = () => this.#doCalls([{ cmd: 'hunt_item', args: { item, count, ...(nether && { nether }) } }, ...(give ? [{ cmd: 'give_item', args: { player: sender, item, count } }] : [])], ctx)
+        const risk = huntRisk(item, state)
         const who = mobLabel(DROPS[item])
-        if (risk?.lacks.length) {
-          return this.#ask(sender, `打${who}很容易死，我還缺${risk.lacks.join('、')}。先給我這些比較好，還是要我就這樣去？說「好」我就去`, {
+        const trip = nether && state?.dim !== 'the_nether'
+        if (risk?.lacks.length || trip) {
+          const lacks = risk?.lacks.length ? `打${who}很容易死，我還缺${risk.lacks.join('、')}。先給我這些比較好，` : ''
+          const ask = trip ? `${lacks && '要就這樣去的話，'}我會走傳送門去地獄的扭曲森林，搭兩格高的頂躲在下面打，打完拆掉回來，可以嗎？` : '還是要我就這樣去？'
+          return this.#ask(sender, `${lacks}${ask}說「好」我就去`, {
             yes: () => {
               this.say(`好，我去打 ${count} 個${itemLabel(item)}`, sender)
               go()
@@ -495,7 +502,7 @@ export class Brain {
             no: () => this.say('好，先不去', sender),
           })
         }
-        this.say(`好，我去打 ${count} 個${itemLabel(item)}${risk ? `。${who}打人很痛，我會先補滿血，一次打一隻，不過還是有可能死掉` : ''}`, sender)
+        this.say(`好，我去打 ${count} 個${itemLabel(item)}${risk && !roof ? `。${who}打人很痛，我會先補滿血，一次打一隻，不過還是有可能死掉` : ''}`, sender)
         return go()
       }
       case 'attack': {
