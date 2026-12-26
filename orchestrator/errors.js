@@ -85,6 +85,7 @@ const TABLE = {
   NO_STORE: ['ask_player', false, '我還不知道倉庫在哪。你站在倉庫裡跟我說「這裡是倉庫」，我就記住'],
   NO_DROP: ['ask_player', false, '這個東西不是打怪掉的'],
   TOO_WEAK: ['ask_player', false, e => `我受傷還沒好（血 ${e?.hp ?? '很少'}），再打會死，先停下來${e?.gained ? `。已經拿到 ${e.gained} 個${itemLabel(e.item)}` : ''}。給我一點吃的，等一下再叫我`],
+  PULLED_BACK: ['ask_player', false, () => '太危險了，我先退回來'],
   HUNT_SHORT: ['ask_player', false, e => `${e?.gained ? `只打到 ${e.gained} 個${itemLabel(e.item)}，` : `沒打到${itemLabel(e?.item)}，`}${e?.killed ? `打倒 ${e.killed} 隻${mobLabel(e.target)}，` : ''}${e?.crowd ? `剩下的${mobLabel(e.target)}都擠在一起，我一個人打會死，` : `附近找不到${mobLabel(e?.target)}了`}${e?.crowd ? '要的話跟我一起去打' : e?.target === 'blaze' ? '，牠們在地獄要塞' : '，晚上比較容易遇到'}`],
   STORE_NO_ROOM: ['ask_player', false, '倉庫裡找不到不擋路的地方再放箱子了。要加蓋的話，說「往外擴建倉庫」'],
   STORE_EMPTY: ['ask_player', false, '倉庫的範圍裡沒有箱子或木桶'],

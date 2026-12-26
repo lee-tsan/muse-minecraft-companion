@@ -13,9 +13,12 @@ const MAX_KILLS = 80
 const LEG_SEC = 90
 const FIGHT_SEC = 600
 // These hit hard: three blows in two seconds have killed her in iron armour. Whether the others nearby join in is not
-// known for sure (/entities does not say who is angry), so staying out of crowds is a precaution
+// known for sure (/entities does not say who is angry), but a sword also hits those beside its target, and that is how
+// she died: she took on one that stood alone, it teleported, and she followed it back to the others
 const CROWD = 12 // blocks: these could join in
-const MOST_AT_ONCE = 2
+const TOO_NEAR = 8 // blocks: she lets go of one that gets this near to another
+const HURT = 10 // she lets go, unless it is as good as dead
+const NEARLY_DEAD = 14 // two blows of an iron sword
 const FIT = 16 // of 20 health, before the next fight
 const REST_SEC = 90
 const ALWAYS_ALONE = new Set(['enderman', 'blaze'])
@@ -38,15 +41,23 @@ export const lootSkills = ({ walk, pickUp }) => ({
     c.saveProgress()
     const careful = ALWAYS_ALONE.has(target)
 
-    /** The one with the fewest others around it, the nearest of those. False when all of them stand in crowds, undefined when none is there. */
+    /** The nearest one that stands alone. False when there are only groups, undefined when none is there. */
     const pick = async () => {
       const r = await c.ctx.bridge.look?.('/entities?range=160')
       if (!r?.ok) return target
       const all = r.entities.filter(e => e.type === target && !e.refuse)
       if (!all.length) return undefined
       if (all.some(e => !e.pos || !e.uuid)) return target
-      const [best] = all.map(e => ({ e, crowd: all.filter(o => o !== e && dist(o.pos, e.pos) <= CROWD).length })).sort((a, b) => a.crowd - b.crowd || a.e.dist - b.e.dist)
-      return best.crowd < MOST_AT_ONCE ? best.e.uuid : false
+      return all.filter(e => !all.some(o => o !== e && dist(o.pos, e.pos) <= CROWD)).sort((a, b) => a.dist - b.dist)[0]?.uuid ?? false
+    }
+
+    /** Whether to let go of this one, asked during the fight. */
+    const letGo = uuid => async ({ hp }) => {
+      const r = await c.ctx.bridge.look('/entities?range=48')
+      const all = r?.ok ? r.entities.filter(e => e.type === target && e.pos) : []
+      const it = all.find(e => e.uuid === uuid)
+      if (it && all.some(o => o !== it && dist(o.pos, it.pos) <= TOO_NEAR)) return 'crowd'
+      return hp < HURT && !(it?.hp <= NEARLY_DEAD) ? 'hurt' : null
     }
 
     /** Eats and waits until she is fit for a fight. Fails when that does not happen: another fight would kill her. */
@@ -80,6 +91,7 @@ export const lootSkills = ({ walk, pickUp }) => ({
 
     let have
     while ((have = await got()) < count && p.killed < MAX_KILLS) {
+      let from = null
       try {
         let one = target
         if (careful) {
@@ -87,20 +99,29 @@ export const lootSkills = ({ walk, pickUp }) => ({
           one = await pick()
           p.crowd = one === false
           if (!one) throw fail('NO_TARGET', { target })
+          from = (await c.state())?.pos?.map(Math.floor)
         }
         // Arrows never hit an enderman
-        const { evidence } = await c.act('attack', { target: one, count: 1, ...(target === 'enderman' && { weapon: 'melee' }) }, { timeoutSec: FIGHT_SEC, brave: true })
+        const { evidence } = await c.act('attack', { target: one, count: 1, ...(target === 'enderman' && { weapon: 'melee' }) }, { timeoutSec: FIGHT_SEC, brave: true, ...(one !== target && { stopWhen: letGo(one) }) })
         p.killed++
         p.empty = 0
         c.saveProgress()
         await pickUp(c, evidence?.onGround)
         continue
       } catch (e) {
-        if (!nothingHere(e)) throw e
+        if (e instanceof ActionError && e.err.code === 'PULLED_BACK') {
+          // Back to where she stood: if it comes after her, it is alone there
+          p.crowd = true
+          p.empty++
+          c.saveProgress()
+          if (from) await tryWalk(from, 2, 30, true)
+          if (p.empty < EMPTY_LEGS) continue
+        } else if (!nothingHere(e)) throw e
       }
       if (!p.start || p.empty >= EMPTY_LEGS || p.legs >= MAX_LEGS) break
-      if (!p.told) c.tell('附近沒看到，我在周圍繞一繞找')
-      p.told = true
+      const words = p.crowd ? '牠們都擠在一起，我在周圍找落單的' : '附近沒看到，我在周圍繞一繞找'
+      if (p.told !== words) c.tell(words)
+      p.told = words
       const angle = 2 * Math.PI * (p.legs++ % CORNERS) / CORNERS
       p.empty++
       c.saveProgress()
@@ -116,9 +137,9 @@ export const lootSkills = ({ walk, pickUp }) => ({
     return { item, target, gained: have, killed: p.killed }
 
     /** A corner in a lake or inside a hill is no reason to stop looking. */
-    async function tryWalk(pos, range, timeoutSec = LEG_SEC) {
+    async function tryWalk(pos, range, timeoutSec = LEG_SEC, brave = false) {
       try {
-        await walk(c, { pos, range }, { timeoutSec, budget: undefined })
+        await walk(c, { pos, range }, { timeoutSec, budget: undefined, ...(brave && { brave }) })
       } catch (e) {
         if (!nothingHere(e)) throw e
       }

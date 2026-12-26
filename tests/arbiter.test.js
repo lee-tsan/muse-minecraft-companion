@@ -221,3 +221,20 @@ test('a time budget stops an action that takes too long', async t => {
   assert.ok(error.delta.inv.sand > 0)
   assert.equal(body.current, null)
 })
+
+test('an action is ended when its own watch says so, and an unsure watch does not stop it', async t => {
+  const { body, arbiter } = await setup(t)
+  const run = stopWhen => new Promise(resolve => arbiter.submit({
+    title: '木頭', kind: 'calls',
+    run: ctx => ctx.act('gather', { blocks: ['oak_log'], item: 'oak_log', count: 400 }, { stopWhen }).then(() => resolve('done'), e => resolve(e.err)),
+  }))
+  let n = 0
+  const err = await run(async s => {
+    assert.ok(s.inv)
+    if (!n++) throw new Error('no answer')
+    return n > 1 && 'crowd'
+  })
+  assert.deepEqual([err.code, err.evidence.why, n], ['PULLED_BACK', 'crowd', 2])
+  assert.equal(body.current, null)
+  assert.equal(await run(() => null), 'done')
+})

@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events'
 import { ActionError, Interrupted, fail } from './errors.js'
 
 const WATCH_MS = 250
+const DOUBT_MS = 250
 import { newId } from './tracer.js'
 
 export const PRIORITY = { SYSTEM_RECOVERY: 0, SURVIVAL_RESCUE: 1, COMBAT_FLEE: 2, AUTO_EAT: 3, USER_TASK: 4, FOLLOW_IDLE: 5 }
@@ -278,7 +279,8 @@ export class TaskContext {
   /** Runs one body action. Throws ActionError when it fails and Interrupted when the task was stopped meanwhile. */
   /** stallMs: stop and fail with STALLED when she neither moved nor used anything for that long. */
   /** brave: do not wait until the monsters are gone, because they are what this is about. */
-  async act(cmd, args, { timeoutSec, budget, stallMs, brave } = {}) {
+  /** stopWhen: asked with the state a few times a second; what it answers ends the action, which then fails with PULLED_BACK and that as `why`. */
+  async act(cmd, args, { timeoutSec, budget, stallMs, brave, stopWhen } = {}) {
     if (!brave) await this.arbiter.untilCalm(this.signal)
     this.check()
     const guard = this.arbiter.guard?.areas().length && this.arbiter.guard.touches(cmd, args) ? this.arbiter.guard : null // no watching without areas
@@ -332,6 +334,20 @@ export class TaskContext {
       }
     }, Math.min(1000, stallMs / 4))
     stall?.unref()
+    let why = null, asking = false
+    const doubt = stopWhen && setInterval(async () => {
+      if (why) return stop() // it may not have had an id yet
+      if (asking) return
+      asking = true
+      try {
+        const s = await this.bridge.state()
+        why = (s && await stopWhen(s)) || null
+        if (why) stop()
+      } catch { /* asked again in a moment */ } finally {
+        asking = false
+      }
+    }, DOUBT_MS)
+    doubt?.unref()
     let r
     try {
       if (budget && budget.leftMs <= 0) throw fail('CMD_TIMEOUT', { cmd })
@@ -344,12 +360,14 @@ export class TaskContext {
       clearInterval(timer)
       clearInterval(watch)
       clearInterval(stall)
+      clearInterval(doubt)
       this.signal.removeEventListener('abort', stop)
     }
     this.arbiter.emit('action', r, { cmd, args })
     if (tooClose) throw new ActionError(fail('PROTECTED_AREA', { ...tooClose, stopped: true }).err, r)
     if (r.ok) return r
     if (stalled && !this.signal.aborted) throw new ActionError(fail('STALLED', { cmd, ...(r.err?.evidence?.progress && { progress: r.err.evidence.progress }) }).err, r)
+    if (why && !this.signal.aborted) throw new ActionError(fail('PULLED_BACK', { cmd, why }).err, r)
     if (this.signal.aborted) {
       const e = new Interrupted(this.task.stopping)
       e.delta = r.delta

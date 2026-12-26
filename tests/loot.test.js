@@ -114,3 +114,41 @@ test('too weak and nothing to eat: she stops instead of dying', async () => {
   w.c.act = async () => { throw new ActionError({ code: 'NO_FOOD', action: 'ask_player', evidence: {} }) }
   await assert.rejects(hunt(w), e => e.err.code === 'TOO_WEAK')
 })
+
+test('one that teleports back to the others is let go, and fought where it comes to her alone', async () => {
+  const mobs = [{ uuid: 'a', pos: [60, 64, 0], hp: 40 }, { uuid: 'b', pos: [62, 64, 0], hp: 40 }, { uuid: 'lone', pos: [20, 64, 0], hp: 40 }]
+  const w = world({ herds: Array(9).fill(9) })
+  let hp = 20
+  const act = w.c.act, why = []
+  w.c.restMs = 2000
+  w.c.ctx.bridge.look = async () => ({ ok: true, entities: mobs.map(m => ({ ...m, type: 'enderman', refuse: null, dist: m.pos[0] })) })
+  w.c.state = async () => ({ pos: w.pos, dim: 'overworld', hp, food: 20, inv: { ...w.inv } })
+  w.c.act = async (cmd, a, opts) => {
+    if (cmd !== 'attack') return act(cmd, a)
+    const it = mobs.find(m => m.uuid === a.target)
+    assert.equal(await opts.stopWhen({ hp }), null)
+    if (!why.length) it.pos = [58, 64, 3]
+    else if (why.length === 1) hp = 9
+    const stop = await opts.stopWhen({ hp })
+    if (stop) {
+      why.push(stop)
+      it.pos = [5, 64, 0]
+      setTimeout(() => { hp = 20 }, 50)
+      throw new ActionError({ code: 'PULLED_BACK', action: 'ask_player', evidence: { why: stop } })
+    }
+    return act(cmd, a)
+  }
+  assert.equal((await hunt(w, 1)).gained, 1)
+  assert.deepEqual(why, ['crowd', 'hurt'])
+  assert.deepEqual(w.walks, [[0, 64, 0], [0, 64, 0]])
+  hp = 9
+  mobs[2].hp = 10
+  w.c.progress = {}
+  w.c.act = async (cmd, a, opts) => {
+    hp = 9
+    assert.equal(await opts.stopWhen({ hp }), null) // one more blow is safer than turning round
+    return act(cmd, a)
+  }
+  hp = 20
+  assert.equal((await hunt(w, 1)).gained, 1)
+})
