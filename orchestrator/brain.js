@@ -442,7 +442,7 @@ export class Brain {
       await this.sayFreely(answer, sender, said)
       return done(`books:${quick}`)
     }
-    if (this.journal && DIARY.test(said) && /[?？嗎呢]|什麼|哪|記得/.test(said)) {
+    if (this.journal && DIARY.test(said) && /[?？嗎嘛呢]|什麼|哪|記得/.test(said)) {
       await this.#tellDiary(ctx)
       return done('diary')
     }
@@ -504,7 +504,7 @@ export class Brain {
     }
     switch (rule) {
       case 'called': return this.say('在，怎麼了？', sender)
-      case 'hello': return this.say(this.#oneOf(GREETINGS), sender)
+      case 'hello': return this.say(this.#greeting(ctx.text), sender)
       case 'thanks': return this.say(this.#oneOf(WELCOMES), sender)
       case 'bye':
         await this.say('掰掰，下次見！')
@@ -803,6 +803,12 @@ export class Brain {
     }
   }
 
+  /** "早安" is answered with "早安". */
+  #greeting(text) {
+    const same = this.voice && /早安|午安/.exec(text)?.[0]
+    return same ? `${same}！` : this.#oneOf(GREETINGS)
+  }
+
   /** Fixed first line without a voice, otherwise any but the last one used. */
   #oneOf(lines) {
     if (!this.voice) return lines[0]
@@ -815,7 +821,7 @@ export class Brain {
     const { epoch } = this.arbiter
     const out = await this.voice?.reply({ text, sender }).catch(e => this.trace(null, 'voice_error', { error: e.message }))
     if (epoch !== this.arbiter.epoch) return // told to stop in the meantime
-    return this.say(out || plain, sender)
+    return this.say(out || (this.voice ? this.voice.plain(plain, text) ?? '嗯嗯，我在聽' : plain), sender)
   }
 
   /** "昨天我們做了什麼": from the diary, which the code writes. */

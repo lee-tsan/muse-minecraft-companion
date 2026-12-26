@@ -9,6 +9,7 @@ import { Brain } from '../orchestrator/brain.js'
 import { BridgeClient } from '../orchestrator/bridgeClient.js'
 import { loadCapabilities } from '../orchestrator/capabilities/index.js'
 import { Journal } from '../orchestrator/journal.js'
+import { findItems, itemLabel, resolveItem } from '../orchestrator/items.js'
 import { FrontDesk } from '../orchestrator/l1Frontdesk.js'
 import { L2Mailbox } from '../orchestrator/l2Mailbox.js'
 import { Memory } from '../orchestrator/memory.js'
@@ -75,6 +76,8 @@ test('memories and places she does not know about are cut', () => {
   assert.equal(grounded('嗨！上次我們去的山坡很美。', known), '嗨！')
   assert.equal(grounded('看起來很用心耶！牆壁顏色搭配得不錯，還有個小露台。', known), '看起來很用心耶！')
   assert.equal(grounded('可以蓋在森林邊或平原喔，採集資源比較方便。', known), '可以蓋在森林邊或平原喔，採集資源比較方便。')
+  assert.equal(grounded('看不太清楚細節啦，你穿什麼顏色？', known), '看不太清楚細節啦，你穿什麼顏色？')
+  assert.equal(tidy('累喔？快去休息吧，要不要喝杯紅茶？', '多慧今天好累喔'), '累喔？快去休息吧，要不要喝杯紅茶？')
   assert.equal(tidy('是啊，今天好累喔？要不要多歇一會兒', '多慧今天好累喔'), '要不要多歇一會兒')
   assert.equal(tidy('我喜歡牛，看著很療癒。你今天遇到什麼事了嗎？', '多慧你喜歡什麼動物'), '我喜歡牛，看著很療癒。')
   assert.equal(grounded('辛苦了！先休息一下吧。', known), '辛苦了！先休息一下吧。')
@@ -204,4 +207,17 @@ test('being tired is something to talk about, not an order to eat', async t => {
   await heard(/辛苦了/)
   assert.equal(body.started.length, 0)
   assert.match(asked[0], /今天好累喔/)
+})
+
+test('woods by the names players use', () => {
+  for (const [w, id] of Object.entries({ 樺木: 'birch_log', 白樺木: 'birch_log', 白樺原木: 'birch_log', 雲杉木: 'spruce_log', 金合歡木: 'acacia_log', 深色橡木: 'dark_oak_log', 樺木板: 'birch_planks', 橡木: 'oak_log' })) assert.deepEqual(findItems(w).map(f => f.item), [id], w)
+  assert.equal(resolveItem('birch'), 'birch_log')
+  assert.equal(itemLabel('birch_log'), '白樺木原木')
+})
+
+test('the front desk may not praise what she cannot see either', async t => {
+  const { body, heard } = await setup(t, { speak: () => ({ say: '牆壁顏色很美' }) })
+  body.chat('Player1', '多慧你會不會覺得無聊')
+  await heard(/嗯嗯/)
+  assert.ok(!body.said.some(s => /牆壁/.test(s)))
 })

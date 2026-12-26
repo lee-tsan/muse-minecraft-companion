@@ -2,6 +2,8 @@
 
 const WOODS = { oak: '橡木', birch: '白樺木', spruce: '杉木', jungle: '叢林木', acacia: '相思木', dark_oak: '黑橡木', cherry: '櫻花木', mangrove: '紅樹林木' }
 
+const WOOD_ALIASES = { birch: ['樺木', '白樺'], spruce: ['雲杉木', '雲杉'], acacia: ['金合歡木', '合歡木', '金合歡'], dark_oak: ['深色橡木'], mangrove: ['紅樹木'], cherry: ['櫻木'] }
+
 // id: [label, ...other names]
 const NAMES = {
   torch: ['火把', '火炬'], stick: ['木棍', '棍子', '木棒'], coal: ['煤炭', '煤'], charcoal: ['木炭'],
@@ -23,8 +25,9 @@ const NAMES = {
   enchanting_table: ['附魔台'], bookshelf: ['書架'], totem_of_undying: ['不死圖騰', '圖騰'], crossbow: ['弩'], trident: ['三叉戟'], enchanted_book: ['附魔書'],
 }
 for (const [wood, label] of Object.entries(WOODS)) {
-  NAMES[`${wood}_log`] = [`${label}原木`, label]
-  NAMES[`${wood}_planks`] = [`${label}材`, `${label}板`]
+  const names = [label, ...(WOOD_ALIASES[wood] ?? [])]
+  NAMES[`${wood}_log`] = names.flatMap(n => [`${n}原木`, n])
+  NAMES[`${wood}_planks`] = names.flatMap(n => (n.endsWith('木') ? [`${n}材`, `${n}板`] : [`${n}木材`, `${n}木板`]))
 }
 NAMES.oak_boat = ['船', '橡木船', '木船']
 
@@ -53,7 +56,7 @@ export const GROUPS = {
 }
 
 // Other spellings a model may produce
-const ID_ALIASES = { wood: 'log', logs: 'log', oak: 'oak_log', plank: 'planks', cobble: 'cobblestone', torches: 'torch', bed: 'white_bed', iron_ores: 'iron_ore', lapis: 'lapis_lazuli', steak: 'cooked_beef', wool: 'white_wool', coal_ore: 'coal' }
+const ID_ALIASES = { wood: 'log', logs: 'log', ...Object.fromEntries(Object.keys(WOODS).map(w => [w, `${w}_log`])), plank: 'planks', cobble: 'cobblestone', torches: 'torch', bed: 'white_bed', iron_ores: 'iron_ore', lapis: 'lapis_lazuli', steak: 'cooked_beef', wool: 'white_wool', coal_ore: 'coal' }
 
 const WORDS = new Map() // word -> id or group key
 for (const [id, names] of Object.entries(NAMES)) for (const n of names) WORDS.set(n, id)

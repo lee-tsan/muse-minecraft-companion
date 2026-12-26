@@ -34,16 +34,16 @@ const spelled = t => [...t.matchAll(/([一二兩三四五六七八九十百零]+
 const numbers = t => [...digits(t), ...spelled(t)]
 const itemsIn = t => [...new Set(findItems(t).map(f => f.item))]
 // Characters that only exist in simplified Chinese
-const SIMPLIFIED = /[这们说吗为过还对个时会么给让谁门东见钱铁矿采发现问题帮边头动点样种块钻团]/
+const SIMPLIFIED = /[这们说吗为过还对个时会么给让谁门东见钱铁矿采着吓发现问题帮边头动点样种块钻团]/
 const NOT = /沒|不|無|缺|失敗|別/
 // Things that are only true when she knows about them: memories, and places
 const MEMORY = /上次|之前|剛剛|剛才|昨天|前天|那天|那次|曾經|記得|好久不見|一直以來|(我們|和你|跟你|陪你)一起|的時候/
 const PLACE = /村莊|村子|基地|山坡|山上|礦洞|礦坑|地底|地下|洞穴|海邊|河邊|湖邊|森林|沙漠|雪地|城堡|農場|花園|花田|草原|地獄|終界|遺跡|神殿|電影|手機|學校|公司/g
 const ADVICE = /可以|建議|不如|或者|如果|找個|比較(好|方便|安全)/ // a place in advice is no memory
-const LOOKS = /牆壁|牆面|屋頂|露台|陽台|窗戶|窗子|外觀|造型|配色|顏色|裝潢|擺設/g // she cannot see any of this
+const LOOKS = /帥氣|漂亮|牆壁|牆面|屋頂|露台|陽台|窗戶|窗子|外觀|造型|配色|顏色|裝潢|擺設/g // she cannot see any of this
 const PROMISE = /我(這就|馬上|現在|等等|待會)?(就)?(來|去)?(幫你|替你)?(去)?(挖|砍|採|拿|蓋|做一|找找|打獵|釣)(?!了|過|到|完)/
 
-const clean = t => (typeof t === 'string' ? t.replace(/\s+/g, ' ').replace(/^[「"']+|[」"']+$/g, '').replace(/\p{Extended_Pictographic}/gu, '').trim() : '')
+const clean = t => (typeof t === 'string' ? t.replace(/\s+/g, ' ').replace(/^[「"']+|[」"']+$/g, '').replace(/\p{Extended_Pictographic}/gu, '').replace(/妳/g, '你').trim() : '')
 
 /** Does `out` still say what `line` says? Numbers, items, names in 「」, a refusal and a question must survive. */
 export function keepsFacts(line, out) {
@@ -66,9 +66,9 @@ export function tidy(out, heard) {
   const theirs = pairs(heard.replace(/^\s*(多慧|DH)/i, ''))
   const list = sentences(out).filter(s => {
     const own = [...pairs(s)]
-    return !(theirs.size >= 3 && own.length <= theirs.size + 3 && own.filter(p => theirs.has(p)).length >= theirs.size * 0.7)
+    return !(theirs.size >= 3 && own.length <= theirs.size + 3 && own.filter(p => theirs.has(p)).length >= theirs.size * 0.6)
   })
-  if (list.length > 1 && /[？?]\s*$/.test(list.at(-1))) list.pop()
+  if (list.length > 1 && list.slice(0, -1).join('').length >= 10 && /[？?]\s*$/.test(list.at(-1))) list.pop()
   return list.join('').trim()
 }
 
@@ -76,7 +76,7 @@ export function tidy(out, heard) {
 export function grounded(out, known) {
   const [seen, nums] = [pairs(known), numbers(known)]
   const ok = s => {
-    if ((s.match(LOOKS) ?? []).some(p => !known.includes(p)) || (!ADVICE.test(s) && (s.match(PLACE) ?? []).some(p => !known.includes(p))) || numbers(s).some(n => !nums.includes(n))) return false
+    if ((!/看不|[？?]/.test(s) && (s.match(LOOKS) ?? []).some(p => !known.includes(p))) || (!ADVICE.test(s) && (s.match(PLACE) ?? []).some(p => !known.includes(p))) || numbers(s).some(n => !nums.includes(n))) return false
     if (!MEMORY.test(s)) return true
     return [...pairs(s.replace(new RegExp(MEMORY, 'g'), '，'))].filter(p => seen.has(p)).length >= 2
   }
@@ -118,6 +118,11 @@ export class Voice {
     const kept = grounded(out, known)
     if (kept !== out) this.trace('voice_cut', { what, out, kept })
     return kept || null
+  }
+
+  /** The front desk's own words for small talk, if nothing in them is made up. */
+  plain(text, about) {
+    return this.#checked('desk', text, this.#known(this.context(about), about))
   }
 
   /** Small talk. Returns null when the model has nothing usable. */
