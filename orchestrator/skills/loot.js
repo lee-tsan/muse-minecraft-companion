@@ -12,8 +12,9 @@ const MAX_LEGS = 40
 const MAX_KILLS = 80
 const LEG_SEC = 90
 const FIGHT_SEC = 600
-// Endermen come in groups, and one look at each of them is enough to have all of them after her
-const CROWD = 12 // blocks: these would join in
+// These hit hard: three blows in two seconds have killed her in iron armour. Whether the others nearby join in is not
+// known for sure (/entities does not say who is angry), so staying out of crowds is a precaution
+const CROWD = 12 // blocks: these could join in
 const MOST_AT_ONCE = 2
 const FIT = 16 // of 20 health, before the next fight
 const REST_SEC = 90
