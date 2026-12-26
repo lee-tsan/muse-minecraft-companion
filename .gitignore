@@ -1,0 +1,26 @@
+# Secrets and private values
+.env
+.env.*
+!.env.example
+
+# Runtime data
+logs/
+data/
+*.log
+state.json
+
+# Dahye's own Minecraft game folder (mods, saves, options)
+dahye-client/
+
+# Dependencies and builds
+node_modules/
+bridge-mod/build/
+bridge-mod/run/
+bridge-mod/.gradle/
+.gradle/
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

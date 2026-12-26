@@ -1,0 +1,6 @@
+[
+  { "cmd": "eat", "desc": "吃東西補飽食度", "args": { "item": { "type": "item" } } },
+  { "cmd": "attack", "desc": "去打一種生物，target 是英文 id，weapon 是 bow 或 melee", "args": { "target": { "type": "mob", "required": true, "ask": "你要我打哪一隻？" }, "weapon": { "type": "weapon" }, "count": { "type": "count", "max": 20 } } },
+  { "cmd": "guard", "desc": "跟著玩家，玩家打什麼就一起打什麼", "args": { "player": { "type": "player" }, "weapon": { "type": "weapon" } } },
+  { "cmd": "harvest", "desc": "收成熟的作物，收完自動補種。crop 不寫就是全部，range 是周圍幾格", "args": { "crop": { "type": "crop" }, "range": { "type": "count", "max": 48 }, "from": { "type": "pos" }, "to": { "type": "pos" }, "replant": { "type": "flag" } } }
+]

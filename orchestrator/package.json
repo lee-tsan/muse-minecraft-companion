@@ -1,0 +1,14 @@
+{
+  "name": "dahye-orchestrator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Dahye's brain: rules, local front desk, arbitration, memory and the L2 mailbox. No npm dependencies.",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js",
+    "test": "node --test \"../tests/*.test.js\"",
+    "eval": "node ../tests/l1_eval.js"
+  }
+}

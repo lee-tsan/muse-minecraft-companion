@@ -1,0 +1,14 @@
+[
+  { "cmd": "follow", "desc": "一直跟著玩家，玩家打什麼就一起打", "args": { "player": { "type": "player" } } },
+  { "cmd": "come", "desc": "走到玩家身邊一次", "args": { "player": { "type": "player" } } },
+  { "cmd": "stop", "desc": "停下或不再跟隨", "args": {} },
+  { "cmd": "go_waypoint", "desc": "走到記過的地點", "args": { "name": { "type": "name", "required": true, "ask": "你要我去哪裡？" } } },
+  { "cmd": "set_waypoint", "desc": "把玩家現在的位置記成地點", "args": { "name": { "type": "name", "required": true, "ask": "這裡要叫什麼名字？" } } },
+  { "cmd": "give_item", "desc": "把身上的東西丟給玩家", "args": { "player": { "type": "player" }, "item": { "type": "item", "required": true, "ask": "你要我給你什麼？" }, "count": { "type": "count", "max": 640 } } },
+  { "cmd": "store", "desc": "把身上的東西放進箱子，不寫 item 就是全部雜物", "args": { "pos": { "type": "chest" }, "item": { "type": "item" }, "count": { "type": "count", "max": 2304 } } },
+  { "cmd": "take", "desc": "從箱子拿東西", "args": { "pos": { "type": "chest" }, "item": { "type": "item", "required": true, "ask": "你要我從箱子拿什麼？" }, "count": { "type": "count", "max": 640 } } },
+  { "cmd": "gather", "desc": "去野外砍樹、挖礦、挖方塊", "args": { "item": { "type": "item", "required": true, "ask": "你要我採什麼？" }, "count": { "type": "count", "max": 640 } } },
+  { "cmd": "obtain", "desc": "用現有材料合成，或從背包和箱子湊出來", "args": { "item": { "type": "item", "required": true, "ask": "你要我做什麼東西？" }, "count": { "type": "count", "max": 640 } } },
+  { "cmd": "smelt", "desc": "用熔爐燒東西", "args": { "item": { "type": "item", "required": true, "ask": "你要我燒什麼？" }, "count": { "type": "count", "max": 640 } } },
+  { "cmd": "sleep", "desc": "去床上睡覺", "args": {} }
+]

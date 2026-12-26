@@ -1,0 +1,66 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.151'
+}
+
+group = 'com.dahye.bridge'
+version = mod_version
+
+base {
+    archivesName = 'dahye-bridge'
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+neoForge {
+    version = project.neo_version
+    runs {
+        client {
+            client()
+            gameDirectory = file('run')
+        }
+        // Dahye's client: joins the local test server and serves the bridge API with the token from the repo's .env
+        dahye {
+            client()
+            gameDirectory = file('run')
+            systemProperty 'dahye.env', file('../.env').absolutePath
+            programArguments.addAll '--username', 'Dahye', '--quickPlayMultiplayer', '127.0.0.1:25565'
+        }
+        // A second player for test/actions.mjs, with its own bridge on another port
+        tester {
+            client()
+            gameDirectory = file('run/tester')
+            systemProperty 'dahye.env', file('run/tester/bridge.env').absolutePath
+            programArguments.addAll '--username', 'Tester', '--quickPlayMultiplayer', '127.0.0.1:25565'
+        }
+        server {
+            server()
+            gameDirectory = file('run/server')
+            programArgument '--nogui'
+        }
+    }
+    mods {
+        "${mod_id}" {
+            sourceSet(sourceSets.main)
+        }
+    }
+}
+
+dependencies {
+    // Download it from the Baritone releases page. The same file is loaded as a mod by the runs above.
+    compileOnly files('run/mods/baritone-api-neoforge-1.11.3.jar')
+    // Optional while playing: McaAdapter is only used when this mod is installed
+    compileOnly files('run/mods/mca-neoforge-7.7.36-beta.3+1.21.1.jar')
+}
+
+tasks.named('processResources', ProcessResources).configure {
+    var props = [mod_id: mod_id, mod_version: mod_version, neo_version: neo_version, minecraft_version: minecraft_version]
+    inputs.properties props
+    filesMatching('META-INF/neoforge.mods.toml') {
+        expand props
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}

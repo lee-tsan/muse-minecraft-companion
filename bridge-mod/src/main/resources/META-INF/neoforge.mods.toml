@@ -1,0 +1,31 @@
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "All Rights Reserved"
+
+[[mods]]
+modId = "${mod_id}"
+version = "${mod_version}"
+displayName = "Dahye Bridge"
+description = "Client-only bridge between Minecraft and the Dahye orchestrator."
+
+[[dependencies.${mod_id}]]
+modId = "neoforge"
+type = "required"
+versionRange = "[${neo_version},)"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.${mod_id}]]
+modId = "minecraft"
+type = "required"
+versionRange = "[${minecraft_version}]"
+ordering = "NONE"
+side = "CLIENT"
+
+# Not a typo: this is the mod id that Baritone declares
+[[dependencies.${mod_id}]]
+modId = "baritoe"
+type = "required"
+versionRange = "[1.11,)"
+ordering = "AFTER"
+side = "CLIENT"
