@@ -139,7 +139,7 @@ export class Voice {
   /** A question the books have no entry for, answered from what she knows and did. `deeds` are the diary lines about it, `game` what she looked up. */
   async answer({ text, sender, deeds = [], game = [] }) {
     const c = this.context(text)
-    const { say } = await this.#ask('answer', `${sender} 問你：「${text.slice(0, 200)}」\n只根據上面的資料回答，60 字以內。資料裡找不到就說你不記得或不知道。`, { context: c, temperature: 0.3, extra: [['相關的日記', deeds.join('；')]], game })
+    const { say } = await this.#ask('answer', `${sender} 問你：「${text.slice(0, 200)}」\n只根據上面的資料回答，60 字以內。資料裡找不到就說你不記得或不知道，不要說「資料」兩個字。`, { context: c, temperature: 0.3, extra: [['相關的日記', deeds.join('；')]], game })
     return this.#checked('answer', say, this.#known(c, text, ...deeds, ...game))
   }
 

@@ -858,8 +858,10 @@ export class Brain {
     const { epoch } = this.arbiter
     const out = await this.voice.explain({ text, sender, game }).catch(e => this.trace(null, 'voice_error', { error: e.message }))
     if (epoch !== this.arbiter.epoch) return true
-    if (!out) return false
-    await this.say(out, sender)
+    // "盾牌怎麼做" must not end in making one: without the model's words, the line from the game's files is read out
+    const line = /怎麼|如何|什麼|哪/.test(text) && this.knowledge.itemsIn(text).map(id => this.knowledge.itemLine(id)).find(Boolean)
+    if (!out && !line) return false
+    await this.say(out ?? line, sender)
     return true
   }
 

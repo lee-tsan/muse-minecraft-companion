@@ -55,6 +55,7 @@ export class Catalog {
   #sources = { blocks: new Map(), entities: new Map() } // item -> what gives it
   #tools = new Map() // block -> the weakest pickaxe that works: wooden, stone, iron, diamond
   #mobs = new Map() // creature -> its names
+  #uses = new Map() // item -> what is made of it
   #spaces = new Set() // whose items are known: minecraft, mca, ...
 
   /** jars: a list of files, or a function that finds them */
@@ -92,7 +93,9 @@ export class Catalog {
         }
         for (const name of zip.keys()) {
           const r = name.startsWith('data/') && readRecipe(json(name))
-          if (r) items.get(r.item)?.recipes.push({ how: r.how, makes: r.makes, needs: r.needs })
+          if (!r || !items.has(r.item)) continue
+          items.get(r.item).recipes.push({ how: r.how, makes: r.makes, needs: r.needs })
+          for (const need of Object.keys(r.needs)) for (const id of need.split(' or ')) this.#uses.set(id, new Set([...(this.#uses.get(id) ?? []), r.item]))
         }
         this.#readSources(zip, json, chinese)
       } catch (e) {
@@ -131,7 +134,7 @@ export class Catalog {
     }
   }
 
-  /** What the game's files say about one item: { names, recipes, blocks: [{ id, tool }], mobs: [{ id, names }] }. Null when it is unknown. */
+  /** What the game's files say about one item: { names, recipes, blocks: [{ id, tool }], mobs: [{ id, names }], uses: [id] }. Null when it is unknown. */
   about(id) {
     const item = this.items.get(id)
     if (!item) return null
@@ -139,6 +142,7 @@ export class Catalog {
       ...item,
       ...(this.#tools.has(id) && { tool: this.#tools.get(id) }),
       blocks: (this.#sources.blocks.get(id) ?? []).map(b => ({ id: b, names: this.items.get(b)?.names ?? [], tool: this.#tools.get(b) ?? null })),
+      uses: [...(this.#uses.get(id) ?? [])],
       mobs: (this.#sources.entities.get(id) ?? []).map(m => ({ id: m, names: this.#mobs.get(m) ?? [] })),
     }
   }

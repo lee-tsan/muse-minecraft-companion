@@ -99,13 +99,17 @@ export class Knowledge {
     }
     if (!a) return null
     const says = []
-    for (const r of a.recipes.slice(0, 2)) says.push(r.how === 'craft' ? `用${this.#needs(r.needs)}合成${r.makes > 1 ? ` ${r.makes} 個` : ''}` : `${HOW[r.how]}${this.#needs(r.needs)}得到`)
     const blocks = a.blocks.slice(0, 3)
+    // Taking a storage block apart, or smelting an ore that drops the thing anyway, is not how anybody gets it
+    const real = a.recipes.filter(r => !(r.makes === 9 && Object.keys(r.needs).length === 1) && !(blocks.length && r.how === 'smelt'))
+    for (const r of real.slice(0, 2)) says.push(r.how === 'craft' ? `用${this.#needs(r.needs)}合成${r.makes > 1 ? ` ${r.makes} 個` : ''}` : `${HOW[r.how]}${this.#needs(r.needs)}得到`)
     if (blocks.length) {
       const tool = blocks.map(b => b.tool).find(Boolean)
       says.push(`挖${blocks.map(b => this.#label(b)).join('、')}會掉${tool ? `，最少要${TOOLS[tool]}` : ''}`)
     } else if (a.tool) says.push(`要用${TOOLS[a.tool]}以上才挖得到`)
     if (a.mobs.length) says.push(`打${a.mobs.slice(0, 4).map(m => this.#mob(m)).join('、')}可能會掉`)
+    // Things that go into very many recipes, such as sticks, would only fill the prompt
+    if (a.uses.length && a.uses.length <= 6) says.push(`可以用來做${a.uses.map(u => this.name(u)).join('、')}`)
     return says.length ? `${this.name(id)}：${says.join('；')}。` : null
   }
 

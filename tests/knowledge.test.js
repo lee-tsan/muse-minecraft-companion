@@ -41,6 +41,7 @@ test('recipes, the tool that is needed and what drops an item come from the game
   assert.equal(k.itemLine('shield'), '盾牌：用木板 6 個、鐵錠合成。')
   assert.equal(k.itemLine('diamond'), '鑽石：挖鑽石礦會掉，最少要鐵鎬。')
   assert.equal(k.itemLine('gunpowder'), '火藥：打苦力怕可能會掉。')
+  assert.equal(k.itemLine('iron_ingot'), '鐵錠：可以用來做盾牌。')
   assert.equal(k.itemLine('nothing_like_this'), null)
   assert.equal(k.name('breeze_rod'), '旋風棒') // the game's own Chinese name, for things items.js does not know
   assert.deepEqual(k.itemsIn('鑽石鎬怎麼做'), ['diamond_pickaxe'])
@@ -102,7 +103,7 @@ test('without a usable answer the fixed list decides', async () => {
   assert.deepEqual(await decidePack({ llm: { chatJson: async () => ({ data: { reason: '蓋房子', dirt: 'keep', iron_pickaxe: 'store' } }) }, inv, text: '整理背包' }), { keep: ['dirt'], store: ['iron_pickaxe'], reason: '蓋房子', by: 'model' })
 })
 
-async function setup(t, { speak, judge }) {
+async function setup(t, { speak, judge, files = null }) {
   const body = await new FakeBody({ protocol: 6 }).listen()
   const bridge = new BridgeClient({ host: '127.0.0.1', port: body.port, token: body.token, retryDelaysMs: [10, 20], reconnectMs: [10, 50], checkMs: 100 })
   const caps = loadCapabilities('vanilla'), asked = [], traces = []
@@ -116,7 +117,7 @@ async function setup(t, { speak, judge }) {
   const arbiter = new Arbiter({ bridge, baseRetryMs: 10 })
   const mailbox = new L2Mailbox({ token: 'mailbox-token-for-tests', validate: () => ({ ok: true }) })
   const desk = new FrontDesk({ llm: model(() => ({ route: 'chat', ack: '嗯嗯', calls: [] })), caps: caps.l1 })
-  new Brain({ cfg: { wakeNames: ['多慧'], botId: 'dahye', worldId: 'w', owner: 'Player1' }, bridge, arbiter, memory, desk, mailbox, caps, tracer, retryDelayMs: 5, voiceLlm: model(speak), judgeLlm: model(judge), knowledge: new Knowledge() })
+  new Brain({ cfg: { wakeNames: ['多慧'], botId: 'dahye', worldId: 'w', owner: 'Player1' }, bridge, arbiter, memory, desk, mailbox, caps, tracer, retryDelayMs: 5, voiceLlm: model(speak), judgeLlm: model(judge), knowledge: new Knowledge({ catalog: files }) })
   t.after(async () => {
     memory.flush()
     bridge.stop()
@@ -150,4 +151,12 @@ test('a question about the game is answered from what she looked up, and made-up
   body.chat('Player1', '多慧，哪裡找得到鑽石礦')
   await until(() => traces.filter(x => x.stage === 'answered').length === 2) // goes on to the front desk instead
   assert.ok(!body.said.some(s => /200/.test(s)))
+})
+
+test('asking how something is made is no order to make it, even when the model has no words', async t => {
+  const { body, traces, heard } = await setup(t, { speak: () => ({ say: '' }), judge: () => ({}), files: catalog(t) })
+  body.chat('Player1', '多慧，盾牌怎麼做')
+  await heard(/^盾牌：用木板 6 個、鐵錠合成。$/)
+  await until(() => traces.some(x => x.stage === 'answered' && x.via === 'knowledge'))
+  assert.equal(body.started.length, 0)
 })
