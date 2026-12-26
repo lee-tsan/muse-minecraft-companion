@@ -94,10 +94,10 @@ export class Voice {
     Object.assign(this, { llm, context, trace, timeoutMs })
   }
 
-  async #ask(what, task, { about = '', schema = SAY, temperature = 0.7, maxTokens = 110, extra = [], context: c = this.context(about) } = {}) {
+  async #ask(what, task, { about = '', schema = SAY, temperature = 0.7, maxTokens = 110, extra = [], game = [], context: c = this.context(about) } = {}) {
     const user = [
       ['現在', c.now], ['你正在', c.doing], ['剛發生', c.happened?.join('；')], ['你做過的事', c.deeds?.join('；')], ['你記得', c.facts?.join('；')], ['你剛才的想法', c.thought],
-      ...extra, ['最近對話', c.chat?.map(l => `${l.who}：${l.text}`).join('\n')],
+      ...extra, ['Minecraft 知識', game.join('\n')], ['最近對話', c.chat?.map(l => `${l.who}：${l.text}`).join('\n')],
     ].filter(([, v]) => v).map(([k, v]) => `${k}：${v}`).join('\n')
     const { data, ms, tokensIn, tokensOut } = await this.llm.chatJson({ system: SYSTEM, user: `${user}\n\n${task}`, schema, temperature, maxTokens, timeoutMs: this.timeoutMs })
     this.trace('voice', { what, ms, tokensIn, tokensOut, out: data })
@@ -126,21 +126,30 @@ export class Voice {
   }
 
   /** Small talk. Returns null when the model has nothing usable. */
-  async reply({ text, sender, advice = false }) {
+  async reply({ text, sender, advice = false, game = [] }) {
     const c = this.context(text)
     // Told about the cows every time, she talks about the cows every time
     if (!/附近|旁邊|周圍|看到|動物|這裡/.test(text)) c.now = c.now.split('。').filter(s => !s.startsWith('附近的動物')).join('。')
     const { say } = await this.#ask('reply', advice ? `${sender} 問你的意見：「${text.slice(0, 200)}」
-直接挑一個具體的做法告訴他，加上一個理由，40 字以內。不要反問，也不要說不確定。這是 Minecraft，照遊戲裡做得到的事給意見。` : `${sender} 對你說：「${text.slice(0, 200)}」
-回他一到兩句，40 字以內。先回應他說的話：他問你的看法就給看法和理由，他說心情就關心他，不要重複他的話。資料跟他說的無關就不要提。`, { context: c, temperature: 0.6 })
-    return this.#checked('reply', tidy(clean(say), text), this.#known(c, text))
+直接挑一個具體的做法告訴他，加上一個理由，40 字以內。不要反問，也不要說不確定。這是 Minecraft，照遊戲裡做得到的事給意見。${game.length ? '有 Minecraft 知識就照它說的給。' : ''}` : `${sender} 對你說：「${text.slice(0, 200)}」
+回他一到兩句，40 字以內。先回應他說的話：他問你的看法就給看法和理由，他說心情就關心他，不要重複他的話。資料跟他說的無關就不要提。`, { context: c, temperature: 0.6, game })
+    return this.#checked('reply', tidy(clean(say), text), this.#known(c, text, ...game))
   }
 
-  /** A question the books have no entry for, answered from what she knows and did. `deeds` are the diary lines about it. */
-  async answer({ text, sender, deeds = [] }) {
+  /** A question the books have no entry for, answered from what she knows and did. `deeds` are the diary lines about it, `game` what she looked up. */
+  async answer({ text, sender, deeds = [], game = [] }) {
     const c = this.context(text)
-    const { say } = await this.#ask('answer', `${sender} 問你：「${text.slice(0, 200)}」\n只根據上面的資料回答，60 字以內。資料裡找不到就說你不記得或不知道。`, { context: c, temperature: 0.3, extra: [['相關的日記', deeds.join('；')]] })
-    return this.#checked('answer', say, this.#known(c, text, ...deeds))
+    const { say } = await this.#ask('answer', `${sender} 問你：「${text.slice(0, 200)}」\n只根據上面的資料回答，60 字以內。資料裡找不到就說你不記得或不知道。`, { context: c, temperature: 0.3, extra: [['相關的日記', deeds.join('；')]], game })
+    return this.#checked('answer', say, this.#known(c, text, ...deeds, ...game))
+  }
+
+  /**
+   * A question about how the game works. The model sees only what was looked up, so that it does not fall back on what it
+   * half remembers.
+   */
+  async explain({ text, sender, game }) {
+    const { say } = await this.#ask('explain', `${sender} 問你：「${text.slice(0, 200)}」\n只根據上面的 Minecraft 知識回答他問的那件事，50 字以內，其他的不用講。知識裡沒寫到他問的事，say 就留空字串。`, { context: {}, temperature: 0.2, game })
+    return this.#checked('explain', say, this.#known({}, text, ...game))
   }
 
   /** What the player said earlier. `lines` are their own words, oldest first. */

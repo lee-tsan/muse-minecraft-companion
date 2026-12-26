@@ -15,7 +15,8 @@ import { L2Mailbox } from './l2Mailbox.js'
 import { startWorker } from './l2Worker.js'
 import { LlmClient } from './llmClient.js'
 import { ask, rconLocator, rconSettings } from './locator.js'
-import { findJars } from './catalog.js'
+import { Catalog, findJars, gameChinese } from './catalog.js'
+import { Knowledge } from './knowledge.js'
 import { GiftBook, GiftRules, loadGiftTypes } from './gifts.js'
 import { Memory } from './memory.js'
 import { Tracer } from './tracer.js'
@@ -55,12 +56,17 @@ async function main() {
   // Three questions the brain may put to the server itself, all only reading
   const READ_ONLY = /^(gamerule keepInventory|time query daytime|data get entity \w{1,16} LastDeathLocation)$/
   const serverAsk = rcon && (cmds => (cmds.every(c => READ_ONLY.test(c)) ? ask(rcon, cmds, { timeoutMs: 5000 }) : Promise.reject(new Error('not a read-only question'))))
+  // What she can look up: her cards, and the items, recipes and drops from the game's own files on this computer
+  const catalog = new Catalog(() => findJars(cfg.schematicsDir), { lang: gameChinese, onError: (file, e) => trace('catalog_error', { file, error: e.message }) })
+  const knowledge = new Knowledge({ catalog, onError: e => trace('catalog_error', { error: e.message }) })
+  const readAt = performance.now()
+  trace('knowledge', { cards: knowledge.cards.length, items: catalog.items.size, ms: Math.round(performance.now() - readAt) }) // reads the files now, not when the first question comes
   // The 4B model must not rewrite the long-term memory
   brain = new Brain({ cfg, bridge, arbiter, memory, desk, mailbox, caps, tracer, reflexCfg: readReflexCfg(cfg.dataDir), locator: rconLocator(rcon, { trace }), gifts, serverAsk, canCompact: cfg.l2.mode !== 'local_think',
-    journal: new Journal({ dir: cfg.dataDir, worldId: cfg.worldId }), awareness: new Awareness({ bridge, serverAsk }), voiceLlm: cfg.voice ? new LlmClient(cfg.l1) : null })
+    journal: new Journal({ dir: cfg.dataDir, worldId: cfg.worldId }), awareness: new Awareness({ bridge, serverAsk }), voiceLlm: cfg.voice ? new LlmClient(cfg.l1) : null, judgeLlm: new LlmClient(cfg.judge), knowledge })
 
   if (cfg.l2.mode === 'mailbox') {
-    mailbox.app = new AppLink({ brain, caps: caps.l2, tracer, schematicsDir: cfg.schematicsDir })
+    mailbox.app = new AppLink({ brain, caps: caps.l2, tracer, schematicsDir: cfg.schematicsDir, catalog })
     mailbox.on('app_call', call => trace('app_call', call))
     mailbox.on('app_error', e => trace('bug', { where: 'app', error: e.stack }))
     const port = await mailbox.listen({ host: requireLoopback('L2_MAILBOX_HOST', cfg.l2.host), port: cfg.l2.port })

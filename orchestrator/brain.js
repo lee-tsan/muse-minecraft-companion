@@ -6,6 +6,8 @@ import { STRUCTURE_DIM, STRUCTURE_LABEL, splitReplant } from './life.js'
 import { KIND_LABEL, bestOfKind, ofKind, remedyText } from './gear.js'
 import { dist } from './memory.js'
 import { SMELT, countOf, gatherTarget, isEasy, itemLabel, planObtain, recipeOf } from './items.js'
+import { gameQuestion } from './knowledge.js'
+import { decidePack } from './pack.js'
 import { Guard, MARGIN } from './guard.js'
 import { isPerson, mayBeFight, mobLabel } from './mobs.js'
 import { cropLabel } from './crops.js'
@@ -102,9 +104,9 @@ export class Brain {
   #toldEvents = -Infinity
 
   // serverAsk(commands) -> answers: RCON on the server this computer runs, read-only. Null without one.
-  constructor({ cfg, bridge, arbiter, memory, desk, mailbox, caps, tracer, reflexCfg = {}, locator = async () => null, gifts = null, serverAsk = null, now = Date.now, retryDelayMs = 500, canCompact = true, stuckFightMs = 90000, journal = null, awareness = null, voiceLlm = null }) {
+  constructor({ cfg, bridge, arbiter, memory, desk, mailbox, caps, tracer, reflexCfg = {}, locator = async () => null, gifts = null, serverAsk = null, now = Date.now, retryDelayMs = 500, canCompact = true, stuckFightMs = 90000, journal = null, awareness = null, voiceLlm = null, judgeLlm = null, knowledge = null }) {
     this.stuckFightMs = stuckFightMs
-    Object.assign(this, { cfg, bridge, arbiter, memory, desk, mailbox, caps, tracer, reflexCfg, locator, gifts, serverAsk, now, retryDelayMs, canCompact, journal, awareness })
+    Object.assign(this, { cfg, bridge, arbiter, memory, desk, mailbox, caps, tracer, reflexCfg, locator, gifts, serverAsk, now, retryDelayMs, canCompact, journal, awareness, judgeLlm, knowledge })
     this.voice = voiceLlm && new Voice({ llm: voiceLlm, timeoutMs: cfg.voiceTimeoutMs, context: about => this.situation(about), trace: (stage, data) => this.trace(null, stage, data) })
     this.addressing = new Addressing({ wakeNames: [...cfg.wakeNames, ...(cfg.quickNames ?? [])], now })
     this.quickName = new Addressing({ wakeNames: cfg.quickNames ?? [], now })
@@ -462,6 +464,8 @@ export class Brain {
       await this.#recallTalk(ctx)
       return done('talk')
     }
+    // Muse knows the game itself, when it is there
+    if (this.voice && this.knowledge && !this.mailbox.present() && gameQuestion(said) && await this.#explainGame(ctx)) return done('knowledge')
     // Muse gives better advice, when it is there
     if (this.voice && !this.mailbox.present() && ADVICE.test(said) && /你覺得|怎麼辦|該|建議|我們|我家/.test(said) && !/^(你|多慧)?(在|要)/.test(said)) {
       await this.#chat(ctx, '我也說不準，你先挑一個，我陪你', true)
@@ -629,6 +633,7 @@ export class Brain {
         } else this.sayFreely('好，我去清', sender)
         return this.#doCalls([{ cmd: 'clear_area', args: box }], ctx)
       }
+      case 'pack': return this.#pack(ctx)
       case 'sort': {
         if (!canChores()) return this.say('整理箱子我還不會，要等我的身體更新', sender)
         const pos = ctx.speaker?.pos?.map(Math.floor)
@@ -831,7 +836,7 @@ export class Brain {
   /** Small talk: a call of its own, that knows what is going on. `plain` is for when the model has nothing to say. */
   async #chat({ sender, text }, plain, advice = false) {
     const { epoch } = this.arbiter
-    const out = await this.voice?.reply({ text, sender, advice }).catch(e => this.trace(null, 'voice_error', { error: e.message }))
+    const out = await this.voice?.reply({ text, sender, advice, game: advice ? this.knowledge?.find(text, { limit: 3, maxTokens: 400 }) : [] }).catch(e => this.trace(null, 'voice_error', { error: e.message }))
     if (epoch !== this.arbiter.epoch) return // told to stop in the meantime
     return this.say(out || (this.voice ? this.voice.plain(plain, text) ?? '嗯嗯，我在聽' : plain), sender)
   }
@@ -844,6 +849,35 @@ export class Brain {
     const out = await this.voice.recall({ text, sender, lines }).catch(e => this.trace(null, 'voice_error', { error: e.message }))
     if (epoch !== this.arbiter.epoch) return
     return this.say(out || `你剛剛說「${lines.at(-1).slice(0, 40)}」`, sender)
+  }
+
+  /** "鑽石要用什麼鎬挖": from the cards and the game's files. False when nothing about it is written there. */
+  async #explainGame({ sender, text }) {
+    const game = this.knowledge.find(text, { limit: 3, maxTokens: 400 })
+    if (!game.length) return false
+    const { epoch } = this.arbiter
+    const out = await this.voice.explain({ text, sender, game }).catch(e => this.trace(null, 'voice_error', { error: e.message }))
+    if (epoch !== this.arbiter.epoch) return true
+    if (!out) return false
+    await this.say(out, sender)
+    return true
+  }
+
+  /** "整理背包，等等要去地獄": she decides what comes along, and the rest goes into the chests. */
+  async #pack(ctx) {
+    const { sender, text } = ctx
+    const inv = (await this.bridge.state())?.inv ?? {}
+    if (!Object.values(inv).some(n => n > 0)) return this.say('我身上是空的，沒有東西要整理', sender)
+    this.say('好，我看一下哪些用得到', sender)
+    const { epoch } = this.arbiter
+    const said = this.chatBox.filter(l => l.from === sender).slice(-4, -1).map(l => l.text)
+    const { keep, store, by } = await decidePack({ llm: this.judgeLlm, inv, text, said, knowledge: this.knowledge, timeoutMs: this.cfg.judge?.timeoutMs, trace: (stage, data) => this.trace(ctx.traceId, stage, data) })
+    if (epoch !== this.arbiter.epoch) return // told to stop in the meantime
+    this.trace(ctx.traceId, 'packed', { by, keep, store })
+    if (!store.length) return this.say('這些都用得到，我全部帶著', sender)
+    const name = id => this.knowledge?.name(id) ?? itemLabel(id)
+    this.say(keep.length ? `我帶著${keep.slice(0, 6).map(name).join('、')}${keep.length > 6 ? `等 ${keep.length} 樣` : ''}，其他 ${store.length} 樣放進箱子` : '這趟都用不到，我全部放進箱子', sender)
+    this.#doCalls([{ cmd: 'store', args: { items: store } }], ctx)
   }
 
   /** "昨天我們做了什麼": from the diary, which the code writes. */
@@ -861,7 +895,7 @@ export class Brain {
     if (answer) return this.sayFreely(answer, ctx.sender, ctx.text)
     if (!this.mailbox.present() && this.voice) {
       const deeds = (this.journal?.about(ctx.text, 5) ?? []).map(e => this.journal.line(e))
-      const out = await this.voice.answer({ text: ctx.text, sender: ctx.sender, deeds }).catch(e => this.trace(null, 'voice_error', { error: e.message }))
+      const out = await this.voice.answer({ text: ctx.text, sender: ctx.sender, deeds, game: this.knowledge?.find(ctx.text, { limit: 3, maxTokens: 400 }) }).catch(e => this.trace(null, 'voice_error', { error: e.message }))
       if (out) return this.say(out, ctx.sender)
     }
     if (!this.mailbox.present()) return this.say('這個我現在答不出來', ctx.sender)

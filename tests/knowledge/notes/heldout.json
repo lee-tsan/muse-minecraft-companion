@@ -1,0 +1,29 @@
+{
+ "_note": "知識小卡寫完之後才出的題目，小卡沒有為這些題目改過。",
+ "scenes": [
+  { "name": "準備去遠古城市", "say": "整理一下背包，等等要去遠古城市",
+    "bag": { "diamond_sword": 1, "white_wool": 32, "wheat_seeds": 20, "cooked_beef": 24, "torch": 40, "saddle": 1, "diamond_pickaxe": 1, "egg": 11, "water_bucket": 1, "sugar_cane": 25, "raw_copper": 33, "golden_apple": 3, "emerald": 12, "oak_sapling": 8, "ender_pearl": 5, "cobblestone": 64 },
+    "keep": ["white_wool", "cooked_beef", "torch", "diamond_pickaxe", "water_bucket", "golden_apple"], "store": ["wheat_seeds", "saddle", "egg", "sugar_cane", "raw_copper", "emerald", "oak_sapling"], "open": ["diamond_sword", "ender_pearl", "cobblestone"] },
+  { "name": "準備召喚凋零怪", "say": "我們等一下要去召喚凋零怪來打，用不到的東西先放倉庫",
+    "bag": { "soul_sand": 4, "clay_ball": 30, "wither_skeleton_skull": 3, "netherite_sword": 1, "leather": 9, "milk_bucket": 3, "kelp": 40, "bow": 1, "arrow": 90, "raw_gold": 15, "golden_apple": 6, "cooked_porkchop": 20, "poppy": 4, "string": 17, "diamond": 5, "shield": 1 },
+    "keep": ["soul_sand", "wither_skeleton_skull", "netherite_sword", "milk_bucket", "bow", "arrow", "golden_apple", "cooked_porkchop"], "store": ["clay_ball", "leather", "kelp", "raw_gold", "poppy", "string", "diamond"], "open": ["shield"] },
+  { "name": "準備養牛養羊", "say": "接下來要去牧場養牛和養羊，你把背包整理一下",
+    "bag": { "wheat": 48, "shears": 1, "tnt": 6, "bucket": 2, "raw_iron": 21, "gunpowder": 13, "oak_fence": 40, "ender_pearl": 6, "diamond": 4, "bread": 9, "granite": 80, "lead": 2, "blaze_rod": 5, "iron_sword": 1 },
+    "keep": ["wheat", "shears", "bucket", "oak_fence", "lead"], "store": ["tnt", "raw_iron", "gunpowder", "ender_pearl", "diamond", "granite", "blaze_rod"], "open": ["bread", "iron_sword"] },
+  { "name": "準備去雪山", "say": "等等要去雪山探險，背包整理一下",
+    "bag": { "leather_boots": 1, "bone_meal": 26, "iron_sword": 1, "shield": 1, "bread": 18, "raw_copper": 45, "torch": 30, "gunpowder": 8, "white_bed": 1, "wheat_seeds": 37, "emerald": 10, "iron_pickaxe": 1, "clay_ball": 14, "poppy": 6, "bucket": 1 },
+    "keep": ["leather_boots", "iron_sword", "shield", "bread", "torch", "iron_pickaxe"], "store": ["bone_meal", "raw_copper", "gunpowder", "wheat_seeds", "emerald", "clay_ball", "poppy"], "open": ["white_bed", "bucket"] }
+ ],
+ "ask": [
+  { "say": "鑽石要用什麼鎬才挖得到", "want": "鐵鎬" }, { "say": "鑽石在哪個高度最多", "want": "-\\s*5\\d|負五" },
+  { "say": "耕地離水幾格以內才會濕", "want": "4|四" }, { "say": "豬布林怎樣才不會打我", "want": "金" },
+  { "say": "終界門要放幾個終界之眼", "want": "12|十二" }, { "say": "凋零怪要怎麼召喚", "want": "靈魂沙.*頭|頭.*靈魂沙" },
+  { "say": "怎麼避免終界使者生氣", "want": "南瓜|不要看|別看" }, { "say": "附魔台旁邊要放幾個書架才會最高級", "want": "15|十五" },
+  { "say": "狼要怎麼馴服", "want": "骨頭" }, { "say": "地獄走一格等於主世界幾格", "want": "8|八" },
+  { "say": "苦力怕爆炸可以用什麼擋", "want": "盾" }, { "say": "被洞穴蜘蛛咬中毒要怎麼解", "want": "牛奶" },
+  { "say": "遠古遺骸要用什麼鎬挖", "want": "鑽石鎬" }, { "say": "怎麼把殭屍村民變回村民", "want": "虛弱.*金蘋果|金蘋果.*虛弱" },
+  { "say": "紅石訊號最多可以傳幾格", "want": "15|十五" }, { "say": "怎麼用原木做燃料", "want": "木炭" },
+  { "say": "鞘翅要去哪裡找", "want": "終界城|終界船" }, { "say": "不死圖騰要怎麼拿到", "want": "喚魔者" },
+  { "say": "為什麼晚上會有夜魅來打我", "want": "睡" }, { "say": "一個煤炭可以燒幾個東西", "want": "8|八" }
+ ]
+}

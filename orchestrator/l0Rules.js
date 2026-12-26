@@ -5,6 +5,7 @@ import { harvestOrder } from './crops.js'
 import { giftQuestion } from './gifts.js'
 import { clearBox, clearOrder, sortOrder, torchOrder, tunnelOrder } from './chores.js'
 import { breedOrder, exploreOrder, fishOrder, milkOrder, pickupOrder, shearOrder, standGuardOrder } from './life.js'
+import { packOrder } from './pack.js'
 import { boneMealOrder, enchantOrder, remedyOrder } from './gear.js'
 
 const WINDOW_MS = 15000
@@ -142,6 +143,8 @@ export function matchRule(text, { pending = false, waypoints = [], people = [] }
   if (new RegExp(`^(?:請)?(?:幫我)?(?:把)?(?:我(?:所)?在的)?這(?:棟|間|座|個)${BUILDING}?(?:設定成|設定為|設成|設為|當作|當成|變成|劃成|是)保護區$|^保護(?:我(?:所)?在的)?這(?:棟|間|座|個)${BUILDING}?$|^protectthis(?:building|house)$`).test(flat)) return { rule: 'protect', building: true }
   const guard = flat.match(/^(?:把)?(?:這裡|這邊|這附近|我這)(?:設定成|設定為|設成|設為|當作|是|劃成)?保護區(?:(\d{1,3})格)?$|^保護(?:這裡|這邊|這附近)(?:(\d{1,3})格)?$/)
   if (guard) return { rule: 'protect', size: Number(guard[1] ?? guard[2] ?? 0) || null }
+  // Before the fights and the farm: "整理背包，等等要去打龍" names a trip, not an order to attack
+  if (packOrder(flat)) return { rule: 'pack' }
   const post = standGuardOrder(flat)
   if (post) return { rule: 'stand_guard', ...post }
   if (guardOrder(parts.join(''))) return { rule: 'guard' }

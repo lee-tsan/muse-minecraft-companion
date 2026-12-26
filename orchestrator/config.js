@@ -44,6 +44,8 @@ export function loadConfig({ file = path.join(ROOT, '.env'), env = process.env }
     quickNames: str('BOT_QUICK_NAMES', 'DH').split(',').map(s => s.trim()).filter(Boolean), // called by these, the local model answers. The others go to L2
     voice: str('BOT_VOICE', 'true') === 'true', // the local model finds the words for answers and reports
     voiceTimeoutMs: num('VOICE_TIMEOUT_SEC', 3.5) * 1000, // after this the fixed line is said. A larger model needs more
+    // Decides what to pack. A larger model is better at it; another one than L1_MODEL makes Ollama swap them on a small graphics card
+    judge: { ...l1, model: str('JUDGE_MODEL', l1.model), think: str('JUDGE_THINK', 'false') === 'true', timeoutMs: num('JUDGE_TIMEOUT_SEC', 60) * 1000 },
     lookSec: num('LOOK_SEC', 15), // she looks around by herself this often. 0: never
     ponderSec: num('PONDER_SEC', 60), // the local model hears what is going on this often. 0: never
     lookQuietMs: num('LOOK_QUIET_MIN', 5) * 60000, // at least this long between two things she says unasked

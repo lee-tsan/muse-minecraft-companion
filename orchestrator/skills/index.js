@@ -363,7 +363,8 @@ const skills = {
 
   async store(c, a) {
     const inv = (await c.state())?.inv ?? {}
-    const ids = a.item ? idsOf(a.item).filter(id => inv[id]) : Object.keys(inv).filter(id => !isKept(id))
+    // `items`: a list she made herself when packing for a trip
+    const ids = a.item ? idsOf(a.item).filter(id => inv[id]) : a.items ? a.items.filter(id => inv[id]) : Object.keys(inv).filter(id => !isKept(id))
     const have = ids.reduce((n, id) => n + inv[id], 0)
     const stored = c.progress.stored ?? 0
     if (!have && !stored) {
