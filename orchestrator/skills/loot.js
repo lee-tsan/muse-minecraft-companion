@@ -17,8 +17,10 @@ const FIGHT_SEC = 600
 // she died: she took on one that stood alone, it teleported, and she followed it back to the others
 const CROWD = 12 // blocks: these could join in
 const TOO_NEAR = 8 // blocks: she lets go of one that gets this near to another
-const HURT = 10 // she lets go, unless it is as good as dead
-const NEARLY_DEAD = 6 // one blow of an iron sword
+// Against a single one she does not turn round, however badly hurt: it teleports after her and hits her in the back, and
+// she has died that way with four health of it to go
+const CLOSE = 6 // blocks: this one can be what hits her
+const BLOW = 2 // health
 const FIT = 18 // of 20 health, before the next fight
 const REST_SEC = 90
 const ALWAYS_ALONE = new Set(['enderman', 'blaze'])
@@ -52,20 +54,35 @@ export const lootSkills = ({ walk, pickUp }) => ({
     }
 
     /** Whether to let go of this one, asked during the fight. */
-    const letGo = uuid => async ({ hp }) => {
+    const letGo = uuid => async () => {
       const r = await c.ctx.bridge.look('/entities?range=48')
       const all = r?.ok ? r.entities.filter(e => e.type === target && e.pos) : []
       const it = all.find(e => e.uuid === uuid)
-      if (it && all.some(o => o !== it && dist(o.pos, it.pos) <= TOO_NEAR)) return 'crowd'
-      return hp < HURT && !(it?.hp <= NEARLY_DEAD) ? 'hurt' : null
+      return it && all.some(o => o !== it && dist(o.pos, it.pos) <= TOO_NEAR) ? 'crowd' : null
+    }
+
+    /** Set to the one that is hitting her while she rests or walks away. It has to be fought, whatever stands around it. */
+    let onHer = null
+    const underAttack = () => {
+      let last = null
+      return async ({ hp }) => {
+        const hit = last !== null && hp < last - BLOW
+        last = hp
+        if (!hit) return null
+        const r = await c.ctx.bridge.look('/entities?range=16')
+        const it = r?.ok && r.entities.filter(e => e.type === target && e.uuid && e.dist <= CLOSE).sort((a, b) => a.dist - b.dist)[0]
+        if (it) onHer = it.uuid
+        return it ? 'attacked' : null
+      }
     }
 
     /** Eats and waits until she is fit for a fight. Fails when that does not happen: another fight would kill her. */
     const rest = async () => {
       const until = Date.now() + (c.restMs ?? REST_SEC * 1000)
+      const attacked = underAttack()
       for (let ate = false, told = false; ;) {
         const now = await c.state()
-        if (!(now?.hp < FIT)) return
+        if (!(now?.hp < FIT) || await attacked(now)) return
         if (!told) c.tell('我先補一下血再打')
         told = true
         if (Date.now() > until) throw fail('TOO_WEAK', { item, gained: await got(), hp: Math.round(now.hp) })
@@ -95,20 +112,22 @@ export const lootSkills = ({ walk, pickUp }) => ({
       try {
         let one = target
         if (careful) {
-          await rest()
-          one = await pick()
+          if (!onHer) await rest()
+          one = onHer ?? await pick()
           p.crowd = one === false
           if (!one) throw fail('NO_TARGET', { target })
           from = (await c.state())?.pos?.map(Math.floor)
         }
         // Arrows never hit an enderman
-        const { evidence } = await c.act('attack', { target: one, count: 1, ...(target === 'enderman' && { weapon: 'melee' }) }, { timeoutSec: FIGHT_SEC, brave: true, ...(one !== target && { stopWhen: letGo(one) }) })
+        const { evidence } = await c.act('attack', { target: one, count: 1, ...(target === 'enderman' && { weapon: 'melee' }) }, { timeoutSec: FIGHT_SEC, brave: true, ...(one !== target && one !== onHer && { stopWhen: letGo(one) }) })
+        onHer = null
         p.killed++
         p.empty = 0
         c.saveProgress()
         await pickUp(c, evidence?.onGround)
         continue
       } catch (e) {
+        onHer = null
         if (e instanceof ActionError && e.err.code === 'PULLED_BACK') {
           // Back to where she stood: if it comes after her, it is alone there
           p.crowd = true
@@ -139,9 +158,9 @@ export const lootSkills = ({ walk, pickUp }) => ({
     /** A corner in a lake or inside a hill is no reason to stop looking. */
     async function tryWalk(pos, range, timeoutSec = LEG_SEC, brave = false) {
       try {
-        await walk(c, { pos, range }, { timeoutSec, budget: undefined, ...(brave && { brave }) })
+        await walk(c, { pos, range }, { timeoutSec, budget: undefined, ...(brave && { brave, stopWhen: underAttack() }) })
       } catch (e) {
-        if (!nothingHere(e)) throw e
+        if (!nothingHere(e) && !(onHer && e instanceof ActionError)) throw e
       }
     }
   },

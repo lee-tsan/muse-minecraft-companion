@@ -494,7 +494,7 @@ export class Brain {
             no: () => this.say('好，先不去', sender),
           })
         }
-        this.say(`好，我去打 ${count} 個${itemLabel(item)}${risk ? `。${who}打人很痛，我一次打一隻，血少就先退，不過還是有可能死掉` : ''}`, sender)
+        this.say(`好，我去打 ${count} 個${itemLabel(item)}${risk ? `。${who}打人很痛，我會先補滿血，一次打一隻，不過還是有可能死掉` : ''}`, sender)
         return go()
       }
       case 'attack': {

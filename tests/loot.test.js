@@ -119,36 +119,44 @@ test('one that teleports back to the others is let go, and fought where it comes
   const mobs = [{ uuid: 'a', pos: [60, 64, 0], hp: 40 }, { uuid: 'b', pos: [62, 64, 0], hp: 40 }, { uuid: 'lone', pos: [20, 64, 0], hp: 40 }]
   const w = world({ herds: Array(9).fill(9) })
   let hp = 20
-  const act = w.c.act, why = []
+  const act = w.c.act, why = [], opts = []
   w.c.restMs = 2000
-  w.c.ctx.bridge.look = async () => ({ ok: true, entities: mobs.map(m => ({ ...m, type: 'enderman', refuse: null, dist: m.pos[0] })) })
+  w.c.ctx.bridge.look = async () => ({ ok: true, entities: mobs.map(m => ({ ...m, type: 'enderman', refuse: null, dist: Math.abs(m.pos[0] - w.pos[0]) })) })
   w.c.state = async () => ({ pos: w.pos, dim: 'overworld', hp, food: 20, inv: { ...w.inv } })
-  w.c.act = async (cmd, a, opts) => {
-    if (cmd !== 'attack') return act(cmd, a)
-    const it = mobs.find(m => m.uuid === a.target)
-    assert.equal(await opts.stopWhen({ hp }), null)
-    if (!why.length) it.pos = [58, 64, 3]
-    else if (why.length === 1) hp = 9
-    const stop = await opts.stopWhen({ hp })
-    if (stop) {
-      why.push(stop)
-      it.pos = [5, 64, 0]
-      setTimeout(() => { hp = 20 }, 50)
-      throw new ActionError({ code: 'PULLED_BACK', action: 'ask_player', evidence: { why: stop } })
+  w.c.act = async (cmd, a, o) => {
+    if (cmd !== 'attack') {
+      if (cmd === 'goto' && why.length === 2) { // it is after her and hits her on the way back
+        assert.equal(await o.stopWhen({ hp: 20 }), null)
+        mobs[2].pos = [2, 64, 0]
+        assert.equal(await o.stopWhen({ hp: 19 }), null) // no blow
+        why.push(await o.stopWhen({ hp: 13 }))
+        hp = 13
+        throw new ActionError({ code: 'PULLED_BACK', action: 'ask_player', evidence: { why: 'attacked' } })
+      }
+      return act(cmd, a)
     }
-    return act(cmd, a)
+    opts.push([a.target, !!o.stopWhen])
+    if (!o.stopWhen) return act(cmd, a)
+    const it = mobs.find(m => m.uuid === a.target)
+    assert.equal(await o.stopWhen({ hp: 3 }), null) // alone with it she does not turn round, however badly hurt
+    it.pos = [58, 64, 3]
+    why.push(await o.stopWhen({ hp }))
+    it.pos = [20, 64, 0]
+    throw new ActionError({ code: 'PULLED_BACK', action: 'ask_player', evidence: { why: 'crowd' } })
   }
   assert.equal((await hunt(w, 1)).gained, 1)
-  assert.deepEqual(why, ['crowd', 'hurt'])
-  assert.deepEqual(w.walks, [[0, 64, 0], [0, 64, 0]])
-  hp = 9
-  mobs[2].hp = 6
-  w.c.progress = {}
-  w.c.act = async (cmd, a, opts) => {
-    hp = 9
-    assert.equal(await opts.stopWhen({ hp }), null) // one more blow is safer than turning round
-    return act(cmd, a)
-  }
-  hp = 20
+  assert.deepEqual(why, ['crowd', 'crowd', 'attacked'])
+  // At 13 health, but it is on her: no resting now, and no letting go
+  assert.deepEqual(opts, [['lone', true], ['lone', true], ['lone', false]])
+})
+
+test('hit while she rests: she fights back', async () => {
+  const w = world({ herds: [9] })
+  let hp = 12
+  w.c.restMs = 300
+  w.c.ctx.bridge.look = async () => ({ ok: true, entities: ['x', 'y'].map((uuid, i) => ({ uuid, type: 'enderman', pos: [i + 2, 64, 0], hp: 40, refuse: null, dist: i + 2 })) })
+  w.c.state = async () => ({ pos: w.pos, dim: 'overworld', hp, food: 20, inv: { ...w.inv } })
+  setTimeout(() => { hp = 5.6 }, 100)
   assert.equal((await hunt(w, 1)).gained, 1)
+  assert.deepEqual(w.attacks.map(a => a.target), ['x'])
 })
