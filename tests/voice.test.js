@@ -13,7 +13,7 @@ import { FrontDesk } from '../orchestrator/l1Frontdesk.js'
 import { L2Mailbox } from '../orchestrator/l2Mailbox.js'
 import { Memory } from '../orchestrator/memory.js'
 import { Tracer } from '../orchestrator/tracer.js'
-import { keepsFacts } from '../orchestrator/voice.js'
+import { grounded, keepsFacts } from '../orchestrator/voice.js'
 import { FakeBody } from './fakeBody.js'
 import { tempDir, until, wait } from './helpers.js'
 
@@ -63,6 +63,20 @@ test('a reworded line keeps numbers, items, names, refusals and questions', () =
   assert.ok(!keepsFacts('好了', ''))
 })
 
+test('numbers may be written in characters', () => {
+  assert.ok(keepsFacts('我身上有鐵錠 12 個', '鐵錠我有十二個喔'))
+  assert.ok(!keepsFacts('我身上有鐵錠 12 個', '鐵錠我有十三個喔'))
+  assert.ok(!keepsFacts('木頭放好了', '木頭五個放好了'))
+})
+
+test('memories and places she does not know about are cut', () => {
+  const known = '主世界，下午。旁邊的玩家：Player1。今天 20:50 採 橡木原木 5 個：好了，補種了 1 棵樹苗'
+  for (const s of ['剛剛還看到你在探索地底世界呢，有沒有發現新的礦洞？', '好久不見啦！', '偶爾會吧，但和你一起撿石頭、種花的時候就不覺得了。上次我們去的山坡風景不錯。', '我們該去基地喝杯咖啡聊聊？']) assert.equal(grounded(s, known), '')
+  assert.equal(grounded('嗨！上次我們去的山坡很美。', known), '嗨！')
+  assert.equal(grounded('辛苦了！先休息一下吧。', known), '辛苦了！先休息一下吧。')
+  assert.equal(grounded('我剛剛採了五個橡木原木，還補種了樹苗喔。', known), '我剛剛採了五個橡木原木，還補種了樹苗喔。')
+})
+
 test('small talk is a call of its own that knows what is around her', async t => {
   const { body, brain, heard, asked } = await setup(t, { speak: () => ({ say: '有你在就不無聊啊' }) })
   body.world.mobs = [{ id: 1, uuid: 'a', type: 'player', name: 'Player1', dist: 3, hp: 20 }, { id: 2, uuid: 'b', type: 'cow', name: 'Cow', dist: 5, hp: 10 }]
@@ -70,7 +84,9 @@ test('small talk is a call of its own that knows what is around her', async t =>
   body.chat('Player1', '多慧你會不會覺得無聊')
   await heard(/有你在就不無聊啊/)
   assert.match(asked[0], /旁邊的玩家：Player1/)
-  assert.match(asked[0], /牛 1 隻/)
+  assert.doesNotMatch(asked[0], /牛/) // not what was asked
+  body.chat('Player1', '多慧附近有什麼')
+  await heard(/牛 1 隻/)
 })
 
 test('when the model fails or promises work, the plain line is used', async t => {
@@ -176,4 +192,12 @@ test('the clock comes from the server and is not asked for at every look', async
   await a.look()
   assert.equal(asks, 1)
   assert.match(a.happened().join(), /快天黑了/)
+})
+
+test('being tired is something to talk about, not an order to eat', async t => {
+  const { body, heard, asked } = await setup(t, { speak: () => ({ say: '辛苦了，先坐下來休息吧' }) })
+  body.chat('Player1', '多慧今天好累喔')
+  await heard(/辛苦了/)
+  assert.equal(body.started.length, 0)
+  assert.match(asked[0], /今天好累喔/)
 })

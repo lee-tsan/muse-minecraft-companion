@@ -35,6 +35,10 @@ const GIFT_WATCH_MS = 2 * 60000
 const COMPACT_MIN_LINES = 10
 const SOLO_CMDS = ['come', 'follow', 'guard'] // answered at once, in fixed words
 const DIARY = /(剛剛|剛才|今天|今晚|昨天|昨晚|前天|之前|上次).{0,8}(做|幹|忙|去|發生)|(做過|幹過|發生過|去過)(什麼|哪)|還記得/
+const AROUND = /(附近|旁邊|周圍|四周|身邊)(現在)?(都|還)?(有|是)(什麼|哪些|誰|怪|人|動物)(東西|物|人|嗎|呢|啊)*[?？]?$/
+// Said about oneself, or asking for her opinion: nothing to do, only to talk about
+const FEELING = /^(我|今天|現在|真的|覺得|有點|好像)*(好|很|超|有點)(累|無聊|開心|高興|難過|煩|睏|想睡|可怕|孤單)(喔|哦|啊|了|耶|呀|唷|~|！|!|。)*$/
+const OPINION = /你(也)?(覺得|認為|喜歡|討厭|會不會覺得|最喜歡)/
 const MAX_FREE = 60 // longer lines are lists: they are read out as they are
 const THOUGHT_MS = 5 * 60000
 const LATER = /(等一下|待會|等等|忙完|做完|弄完|結束)(再|之後|以後|後)|之後再|順便再/
@@ -436,6 +440,18 @@ export class Brain {
       await this.#tellDiary(ctx)
       return done('diary')
     }
+    if (this.awareness && AROUND.test(said)) {
+      await this.lookAround()
+      const seen = this.awareness.describe()
+      if (seen) {
+        await this.say(seen, sender)
+        return done('around')
+      }
+    }
+    if (this.voice && (FEELING.test(said) || (!this.mailbox.present() && OPINION.test(said) && !/幫|去|給我|做/.test(said)))) {
+      await this.#chat(ctx, '嗯嗯，我在聽')
+      return done('talk')
+    }
     // "多慧" asks Muse, "DH" the local model. Without a name it stays with whoever was spoken to last.
     if (this.cfg.quickNames?.length) {
       if (this.quickName.named(text)) this.#quick.set(sender, true)
@@ -481,8 +497,8 @@ export class Brain {
     }
     switch (rule) {
       case 'called': return this.say('在，怎麼了？', sender)
-      case 'hello': return this.#chat(ctx, '嗨！')
-      case 'thanks': return this.#chat(ctx, '不客氣')
+      case 'hello': return this.#chat(ctx, '嗨！', true)
+      case 'thanks': return this.#chat(ctx, '不客氣', true)
       case 'bye':
         await this.say('掰掰，下次見！')
         return this.addressing.close(sender)
@@ -781,9 +797,9 @@ export class Brain {
   }
 
   /** Small talk: a call of its own, that knows what is going on. `plain` is for when the model has nothing to say. */
-  async #chat({ sender, text }, plain) {
+  async #chat({ sender, text }, plain, light = false) {
     const { epoch } = this.arbiter
-    const out = await this.voice?.reply({ text, sender }).catch(e => this.trace(null, 'voice_error', { error: e.message }))
+    const out = await this.voice?.reply({ text, sender, light }).catch(e => this.trace(null, 'voice_error', { error: e.message }))
     if (epoch !== this.arbiter.epoch) return // told to stop in the meantime
     return this.say(out || plain, sender)
   }
