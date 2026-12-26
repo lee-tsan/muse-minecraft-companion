@@ -71,7 +71,7 @@ export function villageSkills({ obtain, shear, place, gift, talk, walk }) {
       const { wool } = bedNeeds(count, s?.inv, stock(c, s.pos))
       if (round >= SHEAR_ROUNDS) throw fail('NO_WOOL', { wool })
       try {
-        await shear(c, { count: Math.min(8, Math.max(1, Math.ceil(wool / 2))) })
+        await shear(c, { count: Math.min(8, Math.max(1, Math.ceil(wool / 2))), range: 32 })
       } catch (e) {
         if (e.err?.code !== 'NO_SHEEP') throw e
         throw fail('NO_WOOL', { wool })

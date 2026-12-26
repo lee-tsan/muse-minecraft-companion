@@ -89,6 +89,7 @@ function world({ inv = {}, population = 4, maxPopulation = 5, answer = 'success'
         case 'gather': add('oak_log', a.count); return { evidence: {}, delta: {} }
         case 'shear': {
           if (!w.inv.shears) refuse('MISSING_TOOL')
+          assert.equal(a.range, 32)
           if (sheep <= 0) refuse('NO_TARGET')
           const n = Math.min(sheep, a.count)
           sheep -= n
