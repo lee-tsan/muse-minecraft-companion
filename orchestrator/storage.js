@@ -2,6 +2,7 @@
 // kind of thing goes into which chest. Nothing here touches the body; that is skills/storage.js.
 import { FOODS, findCount } from './items.js'
 import { dist } from './memory.js'
+import { AIR, KEEP_CLEAR, NO_BACK, OPPOSITE, SIDES, roomOf } from './room.js'
 
 export const NEAR = 8 // "these chests": this close to the player
 const ROOM = { side: 8, down: 3, up: 5 } // the store room when no building can be made out around the player
@@ -94,14 +95,6 @@ export function bothBoxes(a, b) {
 }
 
 // ---- where another chest can stand ----
-const AIR = /^(cave_|void_)?air$/
-const THIN = /_carpet$|^(moss_carpet|rail|powered_rail|detector_rail|activator_rail|light)$|torch$|_(button|pressure_plate|sign|banner)$/ // she walks through
-const NO_FLOOR = /^(water|lava|unloaded|farmland|dirt_path|composter|hopper|cauldron|anvil|ladder|scaffolding|campfire|soul_campfire|magma_block|cactus|lectern|bell|chain|lantern|soul_lantern|barrel|short_grass|tall_grass|fern|large_fern|vine|snow|ender_chest|beacon|grindstone|stonecutter|brewing_stand|enchanting_table|end_rod)$|(chest|table|furnace|smoker|slab|stairs|fence|fence_gate|wall|door|trapdoor|bed|leaves|pane|bars|_box|sapling|seeds|flower_pot|anvil|_head|_skull|candle|tulip|bush|crop|stem)$/
-/** What needs the space in front of it, or leads somewhere */
-const KEEP_CLEAR = /door$|_gate$|ladder$|_bed$|stairs$|^(crafting_table|scaffolding|lever|bell|lectern|loom|grindstone|stonecutter)$|furnace$|smoker$|anvil$|_table$|_button$|_pressure_plate$|rail$/
-const NO_BACK = /door$|_gate$|pane$|glass$|bars$|_bed$|sign$|torch$|ladder$/
-const SIDES = [['north', 0, -1], ['south', 0, 1], ['west', -1, 0], ['east', 1, 0]]
-const OPPOSITE = { north: 'south', south: 'north', east: 'west', west: 'east' }
 const TALL = 3
 
 /**
@@ -111,36 +104,7 @@ const TALL = 3
  * front of every chest, must stay within reach.
  */
 export function spotsFor(blocks, store, start, count) {
-  const [w, h, l] = blocks.size
-  const names = blocks.palette.map(p => p.match(/^[^[]+/)[0])
-  const facings = blocks.palette.map(p => p.match(/facing=(\w+)/)?.[1])
-  const added = new Map() // key -> facing
-  const index = ([x, y, z]) => {
-    const [i, j, k] = [x - blocks.from[0], y - blocks.from[1], z - blocks.from[2]]
-    return i < 0 || j < 0 || k < 0 || i >= w || j >= h || k >= l ? -1 : (j * l + k) * w + i
-  }
-  const name = p => (added.has(p.join()) ? 'chest' : index(p) < 0 ? 'unloaded' : names[blocks.data[index(p)]])
-  const chestFacing = p => added.get(p.join()) ?? (/^(trapped_)?chest$/.test(name(p)) ? facings[blocks.data[index(p)]] : undefined)
-  const up = ([x, y, z], n = 1) => [x, y + n, z]
-  const next = ([x, y, z], [, dx, dz]) => [x + dx, y, z + dz]
-  const free = p => AIR.test(name(p)) || THIN.test(name(p))
-  const floor = p => !free(p) && !NO_FLOOR.test(name(p))
-  const stand = p => free(p) && free(up(p)) && !free(up(p, -1)) && !/^(water|lava|unloaded|barrel)$|chest$/.test(name(up(p, -1)))
-
-  /** Every spot she can walk to, without climbing over chests. */
-  const walkable = from => {
-    const seen = new Set([from.join()]), todo = [from]
-    while (todo.length) {
-      const p = todo.pop()
-      for (const s of SIDES) for (const n of [0, 1, -1]) {
-        const q = up(next(p, s), n)
-        if (seen.has(q.join()) || !stand(q) || (n > 0 && !free(up(p, 2))) || (n < 0 && !free(up(q, 2)))) continue
-        seen.add(q.join())
-        todo.push(q)
-      }
-    }
-    return seen
-  }
+  const { added, name, chestFacing, up, next, free, floor, stand, walkable, cells } = roomOf(blocks)
   const at = start.map(Math.floor)
   const from = [at, up(at), up(at, -1), ...SIDES.map(s => next(at, s))].find(stand)
   if (!from) return []
@@ -149,10 +113,8 @@ export function spotsFor(blocks, store, start, count) {
   /** Higher up in a stack, the player stands at the foot of it. */
   const served = (p, facing, set) => Array.from({ length: TALL }, (_, n) => up(front(p, facing), -n)).some(q => set.has(q.join()))
   const chests = []
-  blocks.data.forEach((n, i) => {
-    if (!/^(trapped_)?chest$/.test(names[n])) return
-    const p = [i % w, Math.floor(i / (w * l)), Math.floor(i / w) % l].map((v, j) => v + blocks.from[j])
-    if (facings[n] && served(p, facings[n], reach)) chests.push([p, facings[n]])
+  cells((n, p) => {
+    if (/^(trapped_)?chest$/.test(n) && chestFacing(p) && served(p, chestFacing(p), reach)) chests.push([p, chestFacing(p)])
   })
 
   const spots = []

@@ -41,7 +41,7 @@ Everything below either has automated tests or has been run in a test world. She
 | Exploration | 「幫我找試煉密室」 (find me a trial chamber), 「找一個村莊」 (find a village): she remembers the places she finds |
 | Looking after the player | When a player dies, she offers to pick up the items they dropped. When a tool is about to break, she warns you, and if there are enough materials she asks whether to make a new one |
 | Enchanting and crafting | 「附魔你的鎬」 (enchant your pickaxe), 「附魔一本書，選第三個」 (enchant a book, pick the third option). If she is missing materials, she first gets them from chests she remembers |
-| MCA villager mod (optional) | Talk to villagers, give them gifts, and ask them to do things (MCA Reborn mod) |
+| MCA villager mod (optional) | Talk to villagers, give them gifts, and ask them to do things. She invites adventurers to stay, after a few small gifts, and makes more beds when the village is full (MCA Reborn mod) |
 
 **MCA Reborn is optional.** This version integrates the MCA Reborn villager mod, but works without it: only the villager features are unavailable, and nothing else is affected.
 

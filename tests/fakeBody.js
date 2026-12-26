@@ -301,6 +301,14 @@ const REFUSE = {
   sleep: w => (w.day ? { err: err('NOT_NIGHT', 'ask_player') } : undefined),
 }
 
+const guest = (w, who) => w.villagers?.find(v => v.profession === 'adventurer' && (v.id === who || v.name === who))
+/** world.stayAnswer: what an adventurer says, 'success' unless told otherwise */
+function stay(w) {
+  const how = w.village && w.village.population >= w.village.maxPopulation ? 'no_space' : w.stayAnswer ?? 'success'
+  if (how === 'success') w.talking.profession = 'none'
+  return { evidence: { villager: { ...w.talking }, dialogue: { question: `stay.${how}`, answers: [] } } }
+}
+
 const WORK = {
   goto(w, a, n) {
     // world.noPortal: the evidence of NO_PORTAL, until a portal is built
@@ -467,14 +475,16 @@ const WORK = {
     const stuck = w.stuckAt && w.stuckAt.join() === w.pos.join()
     return w.stuckForever || stuck ? undefined : {}
   },
-  villager_answer: (w, a) => (a.answer === 'confirm' && !a.confirmed ? { err: err('NEEDS_CONFIRMATION', 'ask_player') } : { evidence: { villager: { id: 'u1', name: 'Torben' }, dialogue: w.nextQuestion && { question: w.nextQuestion, answers: [] } } }),
-  villager_talk: (w, a) => ({ evidence: { villager: { id: 'u1', name: 'Torben' }, dialogue: { question: 'main', answers: [{ id: 'chat', text: '聊天' }] } } }),
+  villager_answer: (w, a) => (a.answer === 'stay' ? stay(w) : a.answer === 'confirm' && !a.confirmed ? { err: err('NEEDS_CONFIRMATION', 'ask_player') } : { evidence: { villager: { id: 'u1', name: 'Torben' }, dialogue: w.nextQuestion && { question: w.nextQuestion, answers: [] } } }),
+  villager_talk: (w, a) => (guest(w, a.villager) ? { evidence: { villager: { ...(w.talking = guest(w, a.villager)) }, dialogue: { question: 'main', answers: [{ id: 'chat', text: '聊天' }, { id: 'stay', text: '請對方留下' }] } } } : { evidence: { villager: { id: 'u1', name: 'Torben' }, dialogue: { question: 'main', answers: [{ id: 'chat', text: '聊天' }] } } }),
   villager_command: (w, a) => (a.command === 'execute' && !a.confirmed ? { err: err('NEEDS_CONFIRMATION', 'ask_player') } : { evidence: { command: a.command, checked: true } }),
   villager_gift(w, a) {
     if (/ring/.test(a.item) && !a.confirmed) return { err: err('NEEDS_CONFIRMATION', 'ask_player') }
     if ((w.inv[a.item] ?? 0) < a.count) return missing(a.item, a.count)
     add(w.inv, a.item, -a.count)
-    return { evidence: { given: a.count, heartsDelta: 5 } }
+    const v = guest(w, a.villager)
+    if (v) v.hearts = (v.hearts ?? 0) + 5
+    return { evidence: { given: a.count, heartsDelta: 5, ...(v && { villager: { ...v } }) } }
   },
   dig_block(w, a) {
     w.dropped = 'white_bed'

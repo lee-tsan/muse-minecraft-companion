@@ -6,6 +6,8 @@
   { "cmd": "sort_chests", "desc": "把 pos（不給就是她腳下）附近 range 格內、上下 4 格的箱子和木桶整理好，每種東西歸到原本放最多的那個；她身上的東西不動", "args": { "pos": { "type": "pos" }, "range": { "type": "count", "max": 16 } } },
   { "cmd": "hunt_item", "desc": "去打怪拿牠掉的東西，算實際拿到幾個，附近沒有就在周圍找。item 只能是 ender_pearl、string、spider_eye、bone、gunpowder、rotten_flesh、slime_ball、blaze_rod。找不到夠多會回 HUNT_SHORT，gained 是拿到幾個", "args": { "item": { "type": "item", "required": true }, "count": { "type": "count", "max": 64 } } },
   { "cmd": "expand_store", "desc": "在玩家標記過的倉庫裡多放幾個箱子（不給就是 4 個），自己找不擋路的位置，木頭不夠會自己去砍。不挖也不加蓋。放不下回 STORE_NO_ROOM", "args": { "count": { "type": "count", "max": 24 } } },
+  { "cmd": "add_beds", "desc": "在附近 MCA 村子現有的房子裡擺床，自己找位置，羊毛不夠會剪羊、木頭不夠會砍樹。放不下回 NO_BED_ROOM，沒羊回 NO_WOOL", "args": { "count": { "type": "count", "max": 16 } } },
+  { "cmd": "invite_adventurer", "desc": "找附近或旅館的冒險者，床不夠先補，再送普通禮物，最後請對方留在村子。同一位只能問一次", "args": {} },
   { "cmd": "sort_store", "desc": "把玩家標記過的倉庫整個分類：礦物、食物、木材等各放各的箱子，她自己走過去。沒標記過回 NO_STORE", "args": {} },
   { "cmd": "craft", "desc": "合成，材料要先在背包裡", "args": { "item": { "type": "item", "required": true }, "count": { "type": "count", "max": 640 } } },
   { "cmd": "equip", "desc": "拿在手上或穿上", "args": { "item": { "type": "item", "required": true } } },

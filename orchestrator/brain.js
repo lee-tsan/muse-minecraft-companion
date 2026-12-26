@@ -17,6 +17,7 @@ import { LlmError } from './llmClient.js'
 import { PlanTask } from './planRunner.js'
 import { Secretary } from './secretary.js'
 import { buildingAround } from './building.js'
+import { bedNeeds, isAdventurer, spaceIn } from './village.js'
 import { NEAR, boxAround, bothBoxes, chestsIn, inStore, storeBox } from './storage.js'
 import { SkillContext, describeCall, reportCall, runSkill } from './skills/index.js'
 import { newId } from './tracer.js'
@@ -40,8 +41,8 @@ class CallsTask {
   kind = 'calls'
 
   /** portalOk: { pos } where the player agreed to a nether portal */
-  constructor({ calls, requester, speaker, goalText, traceId, portalOk = null }, { memory, trace, tell, locate, retryDelayMs }) {
-    Object.assign(this, { calls, requester, speaker, goalText, traceId, portalOk, memory, trace, tell, locate, retryDelayMs })
+  constructor({ calls, requester, speaker, goalText, traceId, portalOk = null }, { memory, trace, tell, locate, retryDelayMs, ...tools }) {
+    Object.assign(this, { tools, calls, requester, speaker, goalText, traceId, portalOk, memory, trace, tell, locate, retryDelayMs })
     this.title = calls.map(describeCall).join('，再')
     this.index = 0
     this.progress = calls.map(() => ({}))
@@ -51,7 +52,7 @@ class CallsTask {
   async run(ctx) {
     for (; this.index < this.calls.length; this.index++) {
       const call = this.calls[this.index]
-      const c = new SkillContext(ctx, { memory: this.memory, requester: this.requester, speaker: this.speaker, progress: this.progress[this.index], tell: this.tell, locate: this.locate, portalOk: this.portalOk })
+      const c = new SkillContext(ctx, { memory: this.memory, requester: this.requester, speaker: this.speaker, progress: this.progress[this.index], tell: this.tell, locate: this.locate, portalOk: this.portalOk, ...this.tools })
       await c.state()
       this.evidence[this.index] = await runSkill(c, call, { delayMs: this.retryDelayMs, onRetry: (err, n) => this.trace('retry', { cmd: call.cmd, code: err.code, msg: err.msg, n }) })
     }
@@ -397,7 +398,7 @@ export class Brain {
       .catch(err => this.trace(traceId, 'bug', { where: 'think', error: err.stack }))
   }
 
-  async #onRule({ rule, text, name, nums, toMe, size, more, minutes, item, count, give, building, target, that, weapon, person, crop, dim, fly, ok, boat, dir, length, width, height, from, to, torch, outside, animal, pairs, sec, range, mine, here, find, again, radius, kind, option, theirs, autoPotion, autoTotem, one }, ctx) {
+  async #onRule({ rule, text, name, nums, toMe, size, more, mode, minutes, item, count, give, building, target, that, weapon, person, crop, dim, fly, ok, boat, dir, length, width, height, from, to, torch, outside, animal, pairs, sec, range, mine, here, find, again, radius, kind, option, theirs, autoPotion, autoTotem, one }, ctx) {
     const { sender } = ctx
     const { arbiter } = this
     // "…，不要坐船" holds for every walk from now on
@@ -533,6 +534,12 @@ export class Brain {
         } else this.say('好，我去清', sender)
         return this.#doCalls([{ cmd: 'clear_area', args: box }], ctx)
       }
+      case 'invite_mode':
+        this.memory.world.inviteMode = mode
+        this.memory.save('world')
+        return this.say({ auto: '好，看到冒險者我會自己去邀請，出發前跟你說一聲', ask: '好，看到冒險者我先問你', off: '好，我不會自己去邀請冒險者。要的時候說「邀請冒險者」' }[mode], sender)
+      case 'invite': return calls('invite_adventurer', {}, '好，我去找冒險者，請對方留在村子')
+      case 'village_beds': return count ? calls('add_beds', { count: Math.min(count, 16) }, `好，我去村子補 ${Math.min(count, 16)} 張床`) : this.say(await this.#countBeds(), sender)
       case 'store_mark': return this.#markStore(ctx, size, more)
       case 'store_forget': {
         const had = this.memory.depot
@@ -836,6 +843,46 @@ export class Brain {
     }
   }
 
+  /** People and beds of the village around her, and what one more bed would take. */
+  async #countBeds() {
+    const r = await this.bridge.look('/village')
+    if (!r?.ok) return r?.err ? explain(r.err) : explain({ code: 'BODY_OFFLINE' })
+    if (!r.village) return explain({ code: 'NO_VILLAGE' })
+    const s = await this.bridge.state(), space = spaceIn(r.village), n = Math.max(1, 1 - space)
+    const stock = {}
+    for (const x of this.memory.chests(s?.pos)) if (!x.stale && s?.pos && dist(x.pos, s.pos) <= 16) for (const [id, k] of Object.entries(x.items)) stock[id] = (stock[id] ?? 0) + k
+    const { wool, log } = bedNeeds(n, s?.inv, stock)
+    const lack = [wool && `${wool} 個羊毛`, log && `${log} 個原木`].filter(Boolean).join('、')
+    return `村子現在 ${r.village.population} 個人、${r.village.maxPopulation} 張床，${space > 0 ? `還能再住 ${space} 個人` : `要再來一個人得補 ${n} 張床`}。${space > 0 ? '想再補一張床的話' : '材料'}${lack ? `還缺 ${lack}` : '夠了'}。要補就說「村子補 ${n} 張床」`
+  }
+
+  /** An adventurer who is new here: she goes and asks them to stay, or asks the player first. Only when she has nothing else to do. */
+  async #watchAdventurers() {
+    const player = this.owner, mode = this.memory.world.inviteMode ?? 'auto'
+    const busy = () => { const a = this.arbiter; return a.offline || a.inDanger || a.current || a.suspended || a.queue.length || (this.#question && this.#question.until > this.now()) }
+    if (mode === 'off' || !player || !this.#players.has(player) || busy()) return
+    const r = await this.lookForVillagers().catch(() => null)
+    const known = (this.memory.world.adventurers ??= {})
+    const v = r?.mca && r.villagers?.find(x => isAdventurer(x) && !known[x.id])
+    if (!v || busy()) return
+    known[v.id] = { name: v.name, at: this.now() }
+    this.memory.save('world')
+    const go = () => this.#doCalls([{ cmd: 'invite_adventurer', args: {} }], { sender: player, text: '' })
+    if (mode === 'ask') return this.#ask(player, `村子來了一位冒險者${v.name}，要我去邀請對方留下來嗎？`, { yes: () => { this.say('好，我去邀請', player); go() }, no: () => this.say('好，不邀請', player) })
+    this.#ask(player, `村子來了一位冒險者${v.name}，我去邀請對方留下來。不要的話說「不要」`, {
+      yes: () => {},
+      no: () => {
+        const { current, base } = this.arbiter
+        if (!current?.calls?.some(x => x.cmd === 'invite_adventurer')) return this.say('我已經忙完了', player)
+        this.arbiter.cancelAll()
+        if (base) this.arbiter.setBase(base.player, base.args)
+        return this.say('好，不邀請了。以後都不要的話，說「不要自動邀請冒險者」', player)
+      },
+    })
+    this.#question.invite = true
+    go()
+  }
+
   /** Now and then, notes what villagers around her were given, so that a gift the player made is remembered. */
   async #watchGifts() {
     const player = this.owner
@@ -967,7 +1014,7 @@ export class Brain {
     })
     if (!deed.length) return
     const task = new CallsTask({ calls: deed, requester: ctx.sender, speaker: ctx.speaker, goalText: ctx.text, traceId: ctx.traceId, portalOk },
-      { memory: this.memory, retryDelayMs: this.retryDelayMs, tell: text => this.say(text, ctx.sender), locate: this.locate, trace: (stage, data) => this.trace(ctx.traceId, stage, data) })
+      { memory: this.memory, retryDelayMs: this.retryDelayMs, gifts: this.gifts, findVillager: this.findVillager, workCheckMs: this.workCheckMs, tell: text => this.say(text, ctx.sender), locate: this.locate, trace: (stage, data) => this.trace(ctx.traceId, stage, data) })
     const later = LATER.test(ctx.text)
     // "Follow me" means: leave that alone for now. Do not ask about it a second later.
     if (!later && ['follow', 'guard'].includes(deed.at(-1).cmd) && this.arbiter.current) this.arbiter.current.asked = true
@@ -977,6 +1024,8 @@ export class Brain {
   #onTaskEnd(task, { status, err, sec }) {
     if (task.kind === 'plan') this.memory.setPlan('activePlan', null)
     if (task.order) task.order.err = err ?? null
+    // "不要的話說不要" means nothing any more
+    if (this.#question?.invite && task.calls?.some(x => x.cmd === 'invite_adventurer')) this.#question = null
     if (status === 'suspended' || status === 'cancelled') return
     if (status === 'done') {
       const failed = task.saved?.failed ?? []
@@ -1120,7 +1169,7 @@ export class Brain {
   #planTask(saved) {
     return new PlanTask(saved, {
       memory: this.memory, now: this.now, retryDelayMs: this.retryDelayMs, block: pos => this.bridge.block(pos),
-      say: text => this.say(text, saved.requester), locate: this.locate, dialogue: () => this.dialogue, findVillager: this.findVillager, workCheckMs: this.workCheckMs, stallMs: this.stallMs, trace: (stage, data) => this.trace(saved.traceId, stage, data),
+      gifts: this.gifts, say: text => this.say(text, saved.requester), locate: this.locate, dialogue: () => this.dialogue, findVillager: this.findVillager, workCheckMs: this.workCheckMs, stallMs: this.stallMs, trace: (stage, data) => this.trace(saved.traceId, stage, data),
     })
   }
 
@@ -1141,6 +1190,7 @@ export class Brain {
   /** Called about once a minute. */
   housekeeping() {
     this.#watchGifts()
+    this.#watchAdventurers().catch(e => this.trace(null, 'bug', { error: e.message }))
     const { lines, compactedAt } = this.memory.digest
     if (!this.canCompact || !this.mailbox.present() || lines.length < COMPACT_MIN_LINES || this.mailbox.openJobs('memory_compact').length) return
     const since = this.now() - compactedAt

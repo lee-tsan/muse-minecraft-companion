@@ -846,6 +846,59 @@ test('five pearls are counted in the bag, then handed over', async t => {
   assert.deepEqual([give.item, give.count, give.player], ['ender_pearl', 2, 'Player1'])
 })
 
+test('a new adventurer: she goes and asks, asks first, or lets it be, as the player wants', async t => {
+  const { body, brain, memory, heard } = await withApp(t)
+  const asked = () => body.started.filter(a => a.cmd === 'villager_answer').length
+  const guest = n => ({ id: `guest-${n}`, name: `Guest${n}`, profession: 'adventurer', hearts: 0, pos: [3, 64, 3] })
+  body.world.village = { population: 2, maxPopulation: 5, buildings: [] }
+  body.chat('Player1', '多慧，村子還缺幾張床')
+  await heard(/2 個人、5 張床，還能再住 3 個人/)
+  body.world.villagers = [guest(1)]
+  brain.housekeeping()
+  await heard(/來了一位冒險者Guest1，我去邀請/)
+  await heard(/Guest1答應留在村子了/)
+  brain.housekeeping() // known by now
+  body.chat('Player1', '多慧，看到冒險者先問我')
+  await heard(/我先問你/)
+  body.world.villagers = [guest(2)]
+  brain.housekeeping()
+  await heard(/Guest2，要我去邀請/)
+  assert.equal(asked(), 1)
+  body.chat('Player1', '不要')
+  await heard(/好，不邀請/)
+  body.world.villagers = [guest(3)]
+  brain.housekeeping()
+  await heard(/Guest3，要我去邀請/)
+  body.world.stayAnswer = 'fail'
+  body.chat('Player1', '好')
+  await heard(/Guest3說還是想去冒險/)
+  assert.equal(asked(), 2)
+  body.chat('Player1', '多慧，不要自動邀請冒險者')
+  await heard(/不會自己去邀請/)
+  body.world.villagers = [guest(4)]
+  brain.housekeeping()
+  await wait(100)
+  assert.ok(!memory.world.adventurers['guest-4'])
+  assert.equal(asked(), 2)
+})
+
+test('a no while she is on her way to an adventurer calls it off, and she follows again', async t => {
+  const { body, brain, heard, arbiter } = await withApp(t)
+  body.chat('Player1', '多慧，跟著我')
+  await until(() => arbiter.base)
+  body.world.village = { population: 2, maxPopulation: 5, buildings: [] }
+  body.world.villagers = [{ id: 'guest-1', name: 'Guest1', profession: 'adventurer', hearts: 0, pos: [60, 64, 3] }]
+  body.stepMs = 200
+  brain.housekeeping()
+  await heard(/Guest1，我去邀請/)
+  body.chat('Player1', '不要')
+  await heard(/好，不邀請了/)
+  await wait(100)
+  assert.equal(arbiter.current, null)
+  assert.equal(arbiter.base?.player, 'Player1')
+  assert.equal(body.started.filter(a => a.cmd === 'villager_answer').length, 0)
+})
+
 test('attack with the bow, that one, a villager by name, and never a player', async t => {
   const { body, call, heard } = await withApp(t)
   const sent = () => body.started.filter(a => a.cmd === 'attack').map(a => a.args)

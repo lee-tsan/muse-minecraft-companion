@@ -165,6 +165,7 @@ Object.assign(RECIPES, {
   brewing_stand: [1, { blaze_rod: 1, cobblestone: 3 }], smithing_table: [1, { iron_ingot: 2, planks: 4 }], loom: [1, { string: 2, planks: 2 }], cartography_table: [1, { paper: 2, planks: 4 }],
   fletching_table: [1, { flint: 2, planks: 4 }], stonecutter: [1, { iron_ingot: 1, stone: 3 }], flower_pot: [1, { brick: 3 }],
 })
+for (const c of ['light_gray', 'gray', 'black', 'brown', 'red', 'orange', 'yellow', 'lime', 'green', 'cyan', 'light_blue', 'blue', 'purple', 'magenta', 'pink']) RECIPES[`${c}_bed`] = [1, { [`${c}_wool`]: 3, planks: 3 }]
 const TOOL_COST = { sword: [2, 1], pickaxe: [3, 2], axe: [3, 2], shovel: [1, 2], hoe: [2, 2] }
 const TOOL_MATERIAL = { wooden: 'planks', stone: 'cobblestone', iron: 'iron_ingot', golden: 'gold_ingot', diamond: 'diamond' }
 for (const [m, mat] of Object.entries(TOOL_MATERIAL)) for (const [t, [n, s]] of Object.entries(TOOL_COST)) RECIPES[`${m}_${t}`] = [1, { [mat]: n, stick: s }]

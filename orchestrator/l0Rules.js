@@ -7,6 +7,7 @@ import { clearBox, clearOrder, sortOrder, torchOrder, tunnelOrder } from './chor
 import { breedOrder, exploreOrder, fishOrder, milkOrder, pickupOrder, shearOrder, standGuardOrder } from './life.js'
 import { storageOrder } from './storage.js'
 import { lootOrder } from './loot.js'
+import { villageOrder } from './village.js'
 import { boneMealOrder, enchantOrder, remedyOrder } from './gear.js'
 
 const WINDOW_MS = 15000
@@ -144,6 +145,8 @@ export function matchRule(text, { pending = false, waypoints = [], people = [] }
   if (new RegExp(`^(?:請)?(?:幫我)?(?:把)?(?:我(?:所)?在的)?這(?:棟|間|座|個)${BUILDING}?(?:設定成|設定為|設成|設為|當作|當成|變成|劃成|是)保護區$|^保護(?:我(?:所)?在的)?這(?:棟|間|座|個)${BUILDING}?$|^protectthis(?:building|house)$`).test(flat)) return { rule: 'protect', building: true }
   const guard = flat.match(/^(?:把)?(?:這裡|這邊|這附近|我這)(?:設定成|設定為|設成|設為|當作|是|劃成)?保護區(?:(\d{1,3})格)?$|^保護(?:這裡|這邊|這附近)(?:(\d{1,3})格)?$/)
   if (guard) return { rule: 'protect', size: Number(guard[1] ?? guard[2] ?? 0) || null }
+  const village = villageOrder(flat, findCount)
+  if (village) return village
   const store = storageOrder(flat)
   if (store) return store
   const post = standGuardOrder(flat)

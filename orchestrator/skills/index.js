@@ -12,6 +12,7 @@ import { FOOD, STRUCTURE_LABEL } from '../life.js'
 import { enchantText } from '../gear.js'
 import { storageSkills } from './storage.js'
 import { lootSkills } from './loot.js'
+import { villageSkills } from './village.js'
 
 const OBTAIN_SEC = 25
 const OBTAIN_RANGE = 16
@@ -807,12 +808,18 @@ skills.villager_gift = async (c, a) => {
   return { ...evidence, accepted: true, given: c.progress.given, ...(Number.isFinite(after) && Number.isFinite(change) && { hearts_before: after - change, hearts_after: after }) }
 }
 
+Object.assign(skills, villageSkills({
+  walk, obtain: (c, a) => skills.obtain(c, a), shear: (c, a) => skills.shear(c, a), place: (c, a) => skills.place_block(c, a), talk: (c, a) => skills.villager_talk(c, a),
+  // Not villager_gift: that one counts what one order gave in all
+  gift: async (c, a) => (await nearVillager(c, a.villager, () => c.act('villager_gift', a))).evidence,
+}))
+
 export const hasSkill = cmd => Object.hasOwn(skills, cmd)
 
 /** What a skill sees: the running task's tools plus the world. One per call, because `progress` belongs to the call. */
 export class SkillContext {
-  constructor(ctx, { memory, requester, speaker, here, progress, saveProgress = () => {}, tell = () => {}, locate = async () => null, lifeOk = null, portalOk = false, dialogue = () => null, findVillager = async () => null, workCheckMs = 6000, stallMs = 45000, pickUpMs = 800, budget }) {
-    Object.assign(this, { lifeOk, portalOk, dialogue, findVillager, workCheckMs, stallMs, pickUpMs, ctx, memory, requester, speaker, here, progress, saveProgress, tell, locate, stepBudget: budget })
+  constructor(ctx, { memory, requester, speaker, here, progress, saveProgress = () => {}, tell = () => {}, locate = async () => null, lifeOk = null, portalOk = false, dialogue = () => null, findVillager = async () => null, workCheckMs = 6000, stallMs = 45000, pickUpMs = 800, gifts = null, budget }) {
+    Object.assign(this, { lifeOk, portalOk, dialogue, findVillager, workCheckMs, stallMs, pickUpMs, gifts, ctx, memory, requester, speaker, here, progress, saveProgress, tell, locate, stepBudget: budget })
   }
 
   async act(cmd, args, opts = {}) {
@@ -868,7 +875,7 @@ export async function runSkill(c, { cmd, args }, { retries = 2, delayMs = 500, o
   }
 }
 
-const LABEL = { follow: '跟隨', guard: '護衛', attack: '打', hunt_item: '打', expand_store: '在倉庫加箱子', come: '過去找你', go_waypoint: '去', set_waypoint: '記地點', give_item: '拿給你', harvest: '收成', plant: '種', store: '放進箱子', take: '從箱子拿', gather: '採', obtain: '準備', smelt: '燒', sleep: '睡覺', eat: '吃東西', goto: '走過去', craft: '合成', equip: '換裝備', use_item: '使用', dig_block: '挖方塊', place_block: '放方塊', build_schematic: '照圖蓋', villager_talk: '跟村民聊天', villager_answer: '回答村民', villager_command: '請村民做事', villager_gift: '送村民', register_building: '登記房子', build_portal: '蓋地獄門', fly: '飛過去', tunnel: '挖隧道', clear_area: '清空那塊地', sort_chests: '整理箱子', sort_store: '整理倉庫', move_to_store: '把箱子搬到倉庫', breed: '餵動物', shear: '剪羊毛', milk: '擠奶', fish: '釣魚', stand_guard: '站崗', pickup: '撿東西', explore: '找地方', bone_meal: '用骨粉催熟', enchant: '附魔' }
+const LABEL = { follow: '跟隨', guard: '護衛', attack: '打', hunt_item: '打', expand_store: '在倉庫加箱子', add_beds: '在村子擺床', invite_adventurer: '邀請冒險者', come: '過去找你', go_waypoint: '去', set_waypoint: '記地點', give_item: '拿給你', harvest: '收成', plant: '種', store: '放進箱子', take: '從箱子拿', gather: '採', obtain: '準備', smelt: '燒', sleep: '睡覺', eat: '吃東西', goto: '走過去', craft: '合成', equip: '換裝備', use_item: '使用', dig_block: '挖方塊', place_block: '放方塊', build_schematic: '照圖蓋', villager_talk: '跟村民聊天', villager_answer: '回答村民', villager_command: '請村民做事', villager_gift: '送村民', register_building: '登記房子', build_portal: '蓋地獄門', fly: '飛過去', tunnel: '挖隧道', clear_area: '清空那塊地', sort_chests: '整理箱子', sort_store: '整理倉庫', move_to_store: '把箱子搬到倉庫', breed: '餵動物', shear: '剪羊毛', milk: '擠奶', fish: '釣魚', stand_guard: '站崗', pickup: '撿東西', explore: '找地方', bone_meal: '用骨粉催熟', enchant: '附魔' }
 
 /** "從箱子拿 火把 10 個", for talking to the player. */
 export function describeCall({ cmd, args = {} }) {
@@ -936,6 +943,8 @@ export function reportCall({ cmd }, ev) {
       return `${moved ? `整理好了，${ev.chests} 個箱子之間搬了 ${moved} 個東西` : `${ev?.chests ?? 0} 個箱子本來就整理好了`}${ev?.skipped?.length ? `；有些沒動：${ev.skipped.slice(0, 2).join('、')}` : ''}`
     }
     case 'expand_store': return `倉庫多了 ${ev.placed} 個箱子${ev.placed < ev.count ? `，再多就會擋路了。還要更多的話，說「往外擴建倉庫」` : ''}。要我重新分類的話，說「整理倉庫」`
+    case 'add_beds': return `擺好 ${ev.placed} 張床了${ev.short ? `，還有 ${ev.short} 張找不到地方放` : ''}`
+    case 'invite_adventurer': return `${ev.name}答應留在村子了！${ev.beds ? `我多擺了 ${ev.beds} 張床，` : ''}${ev.gifts ? `送了 ${ev.gifts} 份小禮物` : ''}`.replace(/，$/, '')
     case 'sort_store':
     case 'move_to_store': return reportStore(cmd, ev)
     case 'breed': {
