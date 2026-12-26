@@ -1,4 +1,8 @@
+[English](README.en.md) | **中文**
+
 # muse-minecraft-companion
+
+> **In English**: Dola is an AI companion who plays Minecraft with you. She joins the game with her own player account, understands requests typed in Chinese in the in-game chat, and carries them out: following and protecting you, farming, mining, building and exploring. [Read the full English version](README.en.md).
 
 **Dola：會聽中文的 Minecraft 遊戲夥伴。** Muse 是一個外部 AI 助理，在這個專案裡負責規劃。這是個人專案，不是 Muse 官方的作品。
 
