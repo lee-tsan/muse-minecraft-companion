@@ -164,9 +164,45 @@ export function storageSkills({ useChest, walk, obtain, place }) {
     return { ...plan, chests: usable, homes: new Map([...plan.homes].map(([id, list]) => [id, list.map(i => usable[i])])) }
   }
 
-  const moved = (c, n) => {
-    c.progress.moved = (c.progress.moved ?? 0) + n
+  const counter = key => (c, n) => {
+    c.progress[key] = (c.progress[key] ?? 0) + n
     c.saveProgress()
+  }
+  const moved = counter('moved')
+  const tidied = counter('tidied')
+
+  /** Carries things from chest to chest until each is where the plan wants it. count is told how many found their place. */
+  async function tidy(c, plan, count) {
+    const wrong = (chest, mine) => Object.keys(chest.items).filter(id => chest.items[id] > 0 && movable(id, mine) && !plan.homes.get(id)?.includes(chest))
+    let last = false
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      const mine = await own(c)
+      const used = slotsOf(mine)
+      let free = BAG - used - slotsOf(c.progress.carry ?? {}) - 1
+      // Half of the bag from the untidiest chest, the rest from where that goes: this makes room there
+      const queue = plan.chests.filter(x => !x.out && wrong(x, mine).length).sort((a, b) => wrong(b, mine).length - wrong(a, mine).length)
+      let took = false, first = true
+      for (const x of [...queue]) {
+        if (free < 1) break
+        const next = first ? x : queue.find(q => !q.seen && Object.keys(c.progress.carry ?? {}).some(id => plan.homes.get(id)?.includes(q))) ?? queue.find(q => !q.seen)
+        if (!next) break
+        next.seen = true
+        if (await collect(c, next, wrong(next, mine), first ? Math.max(1, Math.ceil(free / 2)) : free)) took = true
+        first = false
+        free = BAG - used - slotsOf(c.progress.carry ?? {}) - 1
+      }
+      for (const x of queue) delete x.seen
+      const put = await putAway(c, plan.chests, plan.homes, mine)
+      count(c, put)
+      if (!took && !put) break
+      if (put) last = false
+      else if (last) break // twice nothing found its place
+      else last = true
+    }
+    await putAway(c, plan.chests, plan.homes, await own(c), true)
+    const mine = await own(c)
+    const stay = plan.chests.reduce((s, x) => s + (x.out ? 0 : wrong(x, mine).length), 0)
+    return { ...(stay && { stay }), kept: [...new Set(plan.chests.flatMap(x => Object.keys(x.items).filter(id => !isBox(id) && !movable(id, mine))))] }
   }
 
   return {
@@ -175,36 +211,7 @@ export function storageSkills({ useChest, walk, obtain, place }) {
       const store = await openStore(c)
       const chests = await lookThrough(c, store)
       const plan = planFor(chests, c.progress.carry)
-      const wrong = (chest, mine) => Object.keys(chest.items).filter(id => chest.items[id] > 0 && movable(id, mine) && !plan.homes.get(id)?.includes(chest))
-      let last = false
-      for (let round = 0; round < MAX_ROUNDS; round++) {
-        const mine = await own(c)
-        const used = slotsOf(mine)
-        let free = BAG - used - slotsOf(c.progress.carry ?? {}) - 1
-        // Half of the bag from the untidiest chest, the rest from where that goes: this makes room there
-        const queue = plan.chests.filter(x => !x.out && wrong(x, mine).length).sort((a, b) => wrong(b, mine).length - wrong(a, mine).length)
-        let took = false, first = true
-        for (const x of [...queue]) {
-          if (free < 1) break
-          const next = first ? x : queue.find(q => !q.seen && Object.keys(c.progress.carry ?? {}).some(id => plan.homes.get(id)?.includes(q))) ?? queue.find(q => !q.seen)
-          if (!next) break
-          next.seen = true
-          if (await collect(c, next, wrong(next, mine), first ? Math.max(1, Math.ceil(free / 2)) : free)) took = true
-          first = false
-          free = BAG - used - slotsOf(c.progress.carry ?? {}) - 1
-        }
-        for (const x of queue) delete x.seen
-        const put = await putAway(c, plan.chests, plan.homes, mine)
-        moved(c, put)
-        if (!took && !put) break
-        if (put) last = false
-        else if (last) break // twice nothing found its place
-        else last = true
-      }
-      await putAway(c, plan.chests, plan.homes, await own(c), true)
-      const mine = await own(c)
-      const stay = plan.chests.reduce((s, x) => s + (x.out ? 0 : wrong(x, mine).length), 0)
-      return result(c, chests, plan, { ...(stay && { stay }), kept: [...new Set(plan.chests.flatMap(x => Object.keys(x.items).filter(id => !isBox(id) && !movable(id, mine))))] })
+      return result(c, chests, plan, await tidy(c, plan, moved))
     },
 
     /** Puts more chests into the store room, only where there is room for them now. Nothing is dug, nothing is built. */
@@ -254,9 +261,21 @@ export function storageSkills({ useChest, walk, obtain, place }) {
       return { placed: p.placed.length, count, at: p.placed, slots: all?.chests.reduce((s, x) => s + x.slots, 0) ?? null, ...(bad.size && { skipped: [...bad] }) }
     },
 
-    /** Empties the chests in `from` into the store room. What does not fit goes back where it came from. */
+    /**
+     * Empties the chests in `from` into the store room, then sorts what was in there already as well, so that each kind
+     * is where she says it is. What does not fit goes back where it came from.
+     */
     async move_to_store(c, { from }) {
       const store = await openStore(c)
+      const p = c.progress
+      const finish = async (chests, plan, more = {}) => {
+        const { stay, kept } = await tidy(c, plan, tidied)
+        return result(c, chests, plan, { from: from.length, ...more, ...(stay && { stay }), kept: [...new Set([...(more.kept ?? []), ...kept])], ...(p.tidied && { tidied: p.tidied }) })
+      }
+      if (p.tidying) { // stopped while sorting: the other chests are done
+        const chests = await lookThrough(c, store)
+        return finish(chests, planFor(chests, p.carry), p.tidying)
+      }
       const sources = from.filter(p => !inStore(p, store)).map(pos => new Chest(c, { pos, slots: 27 }))
       if (!sources.length) throw fail('NO_CHEST')
       await goNear(c, sources[0].pos)
@@ -301,7 +320,11 @@ export function storageSkills({ useChest, walk, obtain, place }) {
       const mine = await own(c)
       const kept = [...new Set(open.flatMap(x => Object.keys(x.items).filter(id => !movable(id, mine))))]
       if (!chests) return { from: from.length, moved: 0, kept }
-      return result(c, chests, plan, { from: from.length, kept, ...(full && { full }), skipped: [...sources, ...chests].filter(x => x.out).map(x => `${at(x.pos)} ${x.out}`) })
+      p.tidying = { kept, ...(full && { full }) }
+      c.saveProgress()
+      await goNear(c, store.pos)
+      const r = await finish(chests, plan, p.tidying)
+      return { ...r, skipped: [...sources, ...chests].filter(x => x.out).map(x => `${at(x.pos)} ${x.out}`) }
     },
   }
 }

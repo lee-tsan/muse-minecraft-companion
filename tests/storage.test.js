@@ -224,6 +224,40 @@ test('moving: she names the chests first, and goes only after a yes', async t =>
   assert.deepEqual(body.world.chests['98,64,95'].items, { gold_ingot: 5, iron_ingot: 70 })
 })
 
+for (const stop of [false, true]) test(`moving into an untidy store room: what was there is sorted as well${stop ? ', also after a stop' : ''}`, async t => {
+  const { body, heard, chest, total, mark } = await setup(t)
+  mark()
+  chest([2, 64, 0], { raw_iron: 20, bread: 5 })
+  chest([98, 64, 95], { diamond: 3, oak_log: 40, bread: 9 })
+  chest([100, 64, 95], { gold_ingot: 12, bread: 30, cobblestone: 64 })
+  chest([102, 64, 95], { coal: 50, oak_log: 10 })
+  chest([104, 64, 95], { cobblestone: 128, iron_ingot: 5 })
+  const before = total()
+  if (stop) body.stepMs = 15
+  body.chat('Player1', '多慧，把這些箱子搬到倉庫')
+  await heard(/^你說的是/)
+  body.chat('Player1', '好')
+  if (stop) {
+    // Her bag holds logs only while she sorts what was in the store room
+    await until(() => body.world.inv.oak_log)
+    body.chat('Player1', '停')
+    await heard(/停下來了/)
+    body.chat('Player1', '多慧，繼續')
+  }
+  const said = await heard(/^搬好了，25 個東西放進倉庫了，倉庫裡原本的也一起分類好了/)
+  assert.deepEqual(total(), before)
+  assert.deepEqual(body.world.inv, {})
+  const chests = Object.entries(body.world.chests)
+  const where = id => {
+    const at = chests.filter(([, c]) => c.items[id]).map(([k]) => k)
+    assert.equal(at.length, 1, id)
+    return at[0]
+  }
+  for (const id of ['diamond', 'gold_ingot', 'coal', 'iron_ingot']) assert.equal(where(id), where('raw_iron'), id)
+  assert.match(said, new RegExp(`礦物[^；]*在 ${where('coal').replaceAll(',', ', ')}`))
+  assert.notEqual(where('bread'), where('oak_log'))
+})
+
 test('moving one chest: the one the player looks at', async t => {
   const { body, heard, chest, mark } = await setup(t)
   mark()

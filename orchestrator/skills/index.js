@@ -901,7 +901,7 @@ function reportStore(cmd, ev) {
   const where = [...by].map(([p, kinds]) => `${kinds.join('、')}在 ${p}`).join('；')
   const did = cmd === 'sort_store'
     ? ev?.moved ? `倉庫整理好了，${ev.chests} 個箱子之間搬了 ${ev.moved} 個東西` : '倉庫本來就分類好了'
-    : `搬好了，${ev?.moved ?? 0} 個東西放進倉庫了`
+    : `搬好了，${ev?.moved ?? 0} 個東西放進倉庫了${ev?.tidied && !ev.stay ? '，倉庫裡原本的也一起分類好了' : ''}`
   const trouble = [
     (ev?.full || ev?.short) && '倉庫的箱子不夠放，要再多幾個箱子',
     ev?.full && '放不下的我放回原來的箱子了',
