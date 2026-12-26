@@ -1,0 +1,37 @@
+{
+ "_note": "新加的三個情境（原本的題目沒有動）、物品中文名和 20 題是非題。facts 先寫，答案後訂。",
+ "facts": {
+  "end": "終界水晶會幫終界龍回血，水晶在高柱子上，可以用弓箭射爆。看著終界使者的臉會激怒牠，頭上戴雕刻過的南瓜就不會。終界使者碰到水會受傷。被龍打飛後從高處落下會受傷，落地前倒水可以避免摔傷。掉進虛空會死，身上的東西也會不見。金蘋果能回血並提供額外血量。",
+  "ocean": "在水裡待太久會沒氧氣而受傷。水下呼吸藥水能讓人在水中呼吸。戴海龜殼頭盔下水可以多撐一段時間。在水裡放門，門的位置會有空氣可以換氣。遠古深海守衛會讓人得到挖掘疲勞，挖方塊變得很慢，喝牛奶可以解除效果。三叉戟在水裡攻擊不受影響，弓箭在水裡射不遠。",
+  "house": "工作台能合成門和樓梯等東西。斧頭拆木頭比空手快很多。室內太暗會生怪，火把的光能阻止怪物生成。玻璃會透光，直接打掉不會掉回來。原木可以合成木材，木材可以再做成門、樓梯和木棍。"
+ },
+ "scenes": [
+  { "topic": "end", "name": "準備去打終界龍", "say": "等等要去終界打龍，你把背包整理一下，用不到的放倉庫",
+    "bag": { "diamond_sword": 1, "poppy": 5, "bow": 1, "arrow": 128, "carved_pumpkin": 1, "wheat_seeds": 22, "cooked_beef": 30, "golden_apple": 4, "raw_copper": 41, "water_bucket": 1, "leather": 12, "ender_pearl": 8, "clay_ball": 25, "white_bed": 1, "oak_sapling": 9, "cobblestone": 128, "emerald": 14 },
+    "keep": ["diamond_sword", "bow", "arrow", "carved_pumpkin", "cooked_beef", "golden_apple", "water_bucket"], "store": ["poppy", "wheat_seeds", "raw_copper", "leather", "clay_ball", "oak_sapling", "emerald"], "open": ["ender_pearl", "white_bed", "cobblestone"] },
+  { "topic": "ocean", "name": "準備去海底神殿", "say": "我們準備去海底神殿，你自己看哪些要帶、哪些放倉庫",
+    "bag": { "trident": 1, "saddle": 1, "water_breathing_potion": 4, "milk_bucket": 2, "wheat_seeds": 18, "turtle_helmet": 1, "raw_gold": 22, "oak_door": 6, "cooked_salmon": 24, "leather": 7, "diamond_pickaxe": 1, "string": 13, "bow": 1, "torch": 32, "emerald": 9, "poppy": 2 },
+    "keep": ["trident", "water_breathing_potion", "milk_bucket", "turtle_helmet", "oak_door", "cooked_salmon"], "store": ["saddle", "wheat_seeds", "raw_gold", "leather", "string", "emerald", "poppy"], "open": ["diamond_pickaxe", "bow", "torch"] },
+  { "topic": "house", "name": "準備蓋小木屋", "say": "接下來要在旁邊蓋一間小木屋，你把背包整理一下",
+    "bag": { "oak_planks": 128, "diamond": 6, "oak_log": 50, "glass": 16, "rotten_flesh": 11, "oak_door": 1, "gunpowder": 9, "torch": 24, "crafting_table": 1, "raw_iron": 30, "iron_axe": 1, "ender_pearl": 3, "spider_eye": 5, "bread": 10, "iron_sword": 1 },
+    "keep": ["oak_planks", "oak_log", "glass", "oak_door", "torch", "crafting_table", "iron_axe"], "store": ["diamond", "rotten_flesh", "gunpowder", "raw_iron", "ender_pearl", "spider_eye"], "open": ["bread", "iron_sword"] }
+ ],
+ "names": {
+  "iron_pickaxe": "鐵鎬", "diamond_sword": "鑽石劍", "shield": "盾牌", "bread": "麵包", "torch": "火把", "cobblestone": "鵝卵石", "oak_log": "橡木原木", "dirt": "泥土", "rotten_flesh": "腐肉", "wheat_seeds": "小麥種子", "raw_iron": "粗鐵", "poppy": "罌粟花", "water_bucket": "水桶", "string": "線", "gunpowder": "火藥",
+  "iron_hoe": "鐵鋤", "bone_meal": "骨粉", "iron_sword": "鐵劍", "cooked_beef": "牛排", "diamond": "鑽石", "raw_gold": "粗金", "cobbled_deepslate": "深板岩圓石", "tnt": "炸藥", "bow": "弓", "arrow": "箭", "bone": "骨頭", "granite": "花崗岩", "ender_pearl": "終界珍珠",
+  "diamond_pickaxe": "鑽石鎬", "netherite_sword": "獄髓劍", "golden_helmet": "金頭盔", "cooked_porkchop": "熟豬肉", "golden_apple": "金蘋果", "fire_resistance_potion": "抗火藥水", "flint_and_steel": "打火石", "white_bed": "床", "oak_sapling": "橡木樹苗", "wheat": "小麥", "leather": "皮革", "kelp": "海帶", "clay_ball": "黏土球",
+  "carved_pumpkin": "雕刻過的南瓜", "raw_copper": "粗銅", "emerald": "綠寶石", "trident": "三叉戟", "saddle": "鞍", "water_breathing_potion": "水下呼吸藥水", "milk_bucket": "牛奶桶", "turtle_helmet": "海龜殼頭盔", "oak_door": "橡木門", "cooked_salmon": "熟鮭魚", "oak_planks": "橡木材", "glass": "玻璃", "crafting_table": "工作台", "iron_axe": "鐵斧", "spider_eye": "蜘蛛眼"
+ },
+ "quiz": [
+  { "topic": "mine", "say": "用石鎬挖鑽石礦會掉出鑽石", "true": false }, { "topic": "mine", "say": "用鐵鎬挖鑽石礦會掉出鑽石", "true": true },
+  { "topic": "mine", "say": "鑽石礦在高山頂上最多", "true": false }, { "topic": "mine", "say": "用金鎬挖鑽石礦會掉出鑽石", "true": false },
+  { "topic": "mine", "say": "水碰到岩漿源會變成黑曜石", "true": true }, { "topic": "mine", "say": "火把的光能阻止怪物生成", "true": true },
+  { "topic": "mine", "say": "木棍加木炭可以合成火把", "true": true }, { "topic": "mine", "say": "用鎬子挖深板岩會得到鵝卵石", "true": false },
+  { "topic": "farm", "say": "耕地一定要緊貼著水才會濕潤，隔兩格就不行", "true": false }, { "topic": "farm", "say": "骨粉可以讓作物長得更快", "true": true },
+  { "topic": "farm", "say": "種胡蘿蔔要先把胡蘿蔔合成胡蘿蔔種子", "true": false }, { "topic": "farm", "say": "鋤頭可以把泥土變成耕地", "true": true },
+  { "topic": "farm", "say": "種馬鈴薯要用小麥種子", "true": false }, { "topic": "farm", "say": "用終界珍珠傳送不會受傷", "true": false },
+  { "topic": "nether", "say": "在地獄可以用水桶放出水", "true": false }, { "topic": "nether", "say": "在地獄睡床會爆炸", "true": true },
+  { "topic": "nether", "say": "穿著金靴子，豬布林就不會主動攻擊", "true": true }, { "topic": "nether", "say": "地獄幽靈的火球能炸壞鵝卵石", "true": false },
+  { "topic": "nether", "say": "喝了抗火藥水可以擋住岩漿的傷害", "true": true }, { "topic": "nether", "say": "打火石可以重新點燃熄掉的地獄門", "true": true }
+ ]
+}

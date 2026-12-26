@@ -1,0 +1,135 @@
+{
+ "system": "你是「多慧」，玩家在 Minecraft 裡的夥伴。玩家要你整理背包。請自己判斷每樣東西該留在身上（keep）還是放進倉庫（store）。\n想一想接下來要做的事會用到什麼、什麼會派上用場、什麼只是佔位子，以及什麼帶出門弄丟會很可惜。\n每樣東西都要出現一次，用原本的英文 id，不要漏掉，也不要加沒有的東西。reason 用繁體中文一兩句說明你的想法。",
+ "scenes": [
+  {
+   "name": "回家整理，等等要去礦坑挖鑽石",
+   "say": "到家了，你把背包整理一下，等等我們要去礦坑挖鑽石",
+   "bag": {
+    "iron_pickaxe": 1,
+    "diamond_sword": 1,
+    "shield": 1,
+    "bread": 23,
+    "torch": 48,
+    "cobblestone": 187,
+    "oak_log": 40,
+    "dirt": 96,
+    "rotten_flesh": 14,
+    "wheat_seeds": 31,
+    "raw_iron": 27,
+    "poppy": 3,
+    "water_bucket": 1,
+    "string": 9,
+    "gunpowder": 6
+   },
+   "keep": [
+    "iron_pickaxe",
+    "diamond_sword",
+    "shield",
+    "bread",
+    "torch",
+    "water_bucket"
+   ],
+   "store": [
+    "dirt",
+    "rotten_flesh",
+    "wheat_seeds",
+    "raw_iron",
+    "poppy",
+    "string",
+    "gunpowder"
+   ],
+   "open": [
+    "cobblestone",
+    "oak_log"
+   ]
+  },
+  {
+   "name": "準備去種田",
+   "say": "把用不到的東西放倉庫，我們接下來要去種田",
+   "bag": {
+    "iron_hoe": 1,
+    "wheat_seeds": 45,
+    "bone_meal": 30,
+    "water_bucket": 1,
+    "iron_sword": 1,
+    "cooked_beef": 12,
+    "diamond": 7,
+    "raw_gold": 18,
+    "cobbled_deepslate": 128,
+    "tnt": 5,
+    "bow": 1,
+    "arrow": 40,
+    "bone": 11,
+    "granite": 64,
+    "ender_pearl": 4
+   },
+   "keep": [
+    "iron_hoe",
+    "wheat_seeds",
+    "bone_meal",
+    "water_bucket",
+    "cooked_beef"
+   ],
+   "store": [
+    "diamond",
+    "raw_gold",
+    "cobbled_deepslate",
+    "tnt",
+    "granite",
+    "ender_pearl"
+   ],
+   "open": [
+    "iron_sword",
+    "bow",
+    "arrow",
+    "bone"
+   ]
+  },
+  {
+   "name": "準備去地獄",
+   "say": "等等要去地獄找烈焰神殿，你自己看看哪些要帶、哪些放倉庫",
+   "bag": {
+    "diamond_pickaxe": 1,
+    "netherite_sword": 1,
+    "golden_helmet": 1,
+    "bow": 1,
+    "arrow": 64,
+    "cooked_porkchop": 32,
+    "golden_apple": 5,
+    "fire_resistance_potion": 3,
+    "flint_and_steel": 1,
+    "cobblestone": 128,
+    "water_bucket": 1,
+    "white_bed": 1,
+    "oak_sapling": 12,
+    "wheat": 60,
+    "leather": 8,
+    "kelp": 33,
+    "clay_ball": 20
+   },
+   "keep": [
+    "netherite_sword",
+    "golden_helmet",
+    "bow",
+    "arrow",
+    "cooked_porkchop",
+    "golden_apple",
+    "fire_resistance_potion",
+    "flint_and_steel",
+    "cobblestone"
+   ],
+   "store": [
+    "white_bed",
+    "oak_sapling",
+    "wheat",
+    "leather",
+    "kelp",
+    "clay_ball"
+   ],
+   "open": [
+    "diamond_pickaxe",
+    "water_bucket"
+   ]
+  }
+ ]
+}
