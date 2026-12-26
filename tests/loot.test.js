@@ -94,7 +94,7 @@ test('endermen one at a time: the loner first, never into a crowd, and healed be
   w.c.act = async (cmd, a) => {
     if (cmd === 'equip') return worn.push(a.item) && { evidence: {} }
     if (cmd !== 'attack') return act(cmd, a)
-    assert.ok(hp >= 16)
+    assert.ok(hp >= 18)
     fights.push(a.target)
     mobs.splice(mobs.findIndex(m => m.uuid === a.target), 1)
     return act(cmd, a)
@@ -142,7 +142,7 @@ test('one that teleports back to the others is let go, and fought where it comes
   assert.deepEqual(why, ['crowd', 'hurt'])
   assert.deepEqual(w.walks, [[0, 64, 0], [0, 64, 0]])
   hp = 9
-  mobs[2].hp = 10
+  mobs[2].hp = 6
   w.c.progress = {}
   w.c.act = async (cmd, a, opts) => {
     hp = 9

@@ -6,6 +6,7 @@ import { STRUCTURE_DIM, STRUCTURE_LABEL, splitReplant } from './life.js'
 import { KIND_LABEL, bestOfKind, ofKind, remedyText } from './gear.js'
 import { dist } from './memory.js'
 import { SMELT, countOf, gatherTarget, isEasy, itemLabel, planObtain, recipeOf } from './items.js'
+import { DROPS, huntRisk } from './loot.js'
 import { Guard, MARGIN } from './guard.js'
 import { isPerson, mayBeFight, mobLabel } from './mobs.js'
 import { cropLabel } from './crops.js'
@@ -88,7 +89,8 @@ export class Brain {
     this.addressing = new Addressing({ wakeNames: [...cfg.wakeNames, ...(cfg.quickNames ?? [])], now })
     this.quickName = new Addressing({ wakeNames: cfg.quickNames ?? [], now })
     this.secretary = new Secretary({ memory, bridge, arbiter, now })
-    arbiter.on('action', (r, { cmd }) => {
+    arbiter.on('action', (r, { cmd, why }) => {
+      if (why) this.trace(null, 'pulled_back', { cmd, ...why })
       const { dialogue, villager } = r.evidence ?? {}
       this.dialogue = /^villager_(talk|answer)$/.test(cmd) && r.ok && dialogue ? { id: villager?.id, name: villager?.name, question: dialogue.question } : null // any other action closes it
     })
@@ -480,8 +482,20 @@ export class Brain {
       case 'guard': return calls('guard', { player: sender }, '好，我跟著你，你打什麼我就跟著打')
       case 'gifts': return this.say(await this.giftAdvice(sender), sender)
       case 'loot': {
-        this.say(`好，我去打 ${count} 個${itemLabel(item)}`, sender)
-        return this.#doCalls([{ cmd: 'hunt_item', args: { item, count } }, ...(give ? [{ cmd: 'give_item', args: { player: sender, item, count } }] : [])], ctx)
+        const go = () => this.#doCalls([{ cmd: 'hunt_item', args: { item, count } }, ...(give ? [{ cmd: 'give_item', args: { player: sender, item, count } }] : [])], ctx)
+        const risk = huntRisk(item, await this.bridge.state())
+        const who = mobLabel(DROPS[item])
+        if (risk?.lacks.length) {
+          return this.#ask(sender, `打${who}很容易死，我還缺${risk.lacks.join('、')}。先給我這些比較好，還是要我就這樣去？說「好」我就去`, {
+            yes: () => {
+              this.say(`好，我去打 ${count} 個${itemLabel(item)}`, sender)
+              go()
+            },
+            no: () => this.say('好，先不去', sender),
+          })
+        }
+        this.say(`好，我去打 ${count} 個${itemLabel(item)}${risk ? `。${who}打人很痛，我一次打一隻，血少就先退，不過還是有可能死掉` : ''}`, sender)
+        return go()
       }
       case 'attack': {
         const go = (args, who) => {

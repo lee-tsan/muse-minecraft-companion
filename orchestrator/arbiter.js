@@ -334,7 +334,7 @@ export class TaskContext {
       }
     }, Math.min(1000, stallMs / 4))
     stall?.unref()
-    let why = null, asking = false
+    let why = null, hp, asking = false
     const doubt = stopWhen && setInterval(async () => {
       if (why) return stop() // it may not have had an id yet
       if (asking) return
@@ -342,6 +342,7 @@ export class TaskContext {
       try {
         const s = await this.bridge.state()
         why = (s && await stopWhen(s)) || null
+        hp = s?.hp
         if (why) stop()
       } catch { /* asked again in a moment */ } finally {
         asking = false
@@ -363,7 +364,7 @@ export class TaskContext {
       clearInterval(doubt)
       this.signal.removeEventListener('abort', stop)
     }
-    this.arbiter.emit('action', r, { cmd, args })
+    this.arbiter.emit('action', r, { cmd, args, ...(why && { why: { why, hp } }) })
     if (tooClose) throw new ActionError(fail('PROTECTED_AREA', { ...tooClose, stopped: true }).err, r)
     if (r.ok) return r
     if (stalled && !this.signal.aborted) throw new ActionError(fail('STALLED', { cmd, ...(r.err?.evidence?.progress && { progress: r.err.evidence.progress }) }).err, r)

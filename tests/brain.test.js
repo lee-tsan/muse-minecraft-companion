@@ -839,7 +839,16 @@ test('five pearls are counted in the bag, then handed over', async t => {
   const { body, heard } = await withApp(t)
   body.world.mobs = Array.from({ length: 9 }, (_, i) => ({ type: 'enderman', drops: i % 2 ? { ender_pearl: 1 } : {} }))
   body.chat('Player1', '多慧，去打兩個珍珠給我')
-  await heard(/我去打 2 個終界珍珠/)
+  await heard(/很容易死，我還缺鐵劍、鐵裝、食物。/)
+  body.chat('Player1', '不要')
+  await heard(/先不去/)
+  assert.equal(body.started.length, 0)
+  Object.assign(body.world.inv, { diamond_sword: 1, iron_helmet: 1, iron_chestplate: 1, iron_leggings: 1, bread: 5 })
+  body.chat('Player1', '多慧，去打兩個珍珠給我')
+  await heard(/我還缺鐵靴子。/)
+  body.world.inv.iron_boots = 1
+  body.chat('Player1', '多慧，去打兩個珍珠給我')
+  await heard(/我去打 2 個終界珍珠。.*有可能死掉/)
   await until(() => body.started.some(a => a.cmd === 'give_item'), 8000)
   assert.equal(body.started.filter(a => a.cmd === 'attack').length, 4)
   const give = body.started.find(a => a.cmd === 'give_item').args
