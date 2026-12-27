@@ -83,14 +83,14 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
 
       /** Set to the one that is hitting her while she rests or walks away. It has to be fought, whatever stands around it. */
       let onHer = null
-      const underAttack = (near = CLOSE) => {
+      const underAttack = () => {
         let last = null
         return async ({ hp }) => {
           const hit = last !== null && hp < last - BLOW
           last = hp
           if (!hit) return null
           const r = await c.ctx.bridge.look('/entities?range=16')
-          const it = r?.ok && r.entities.filter(e => e.type === target && e.uuid && e.dist <= near).sort((a, b) => a.dist - b.dist)[0]
+          const it = r?.ok && r.entities.filter(e => e.type === target && e.uuid && e.dist <= CLOSE).sort((a, b) => a.dist - b.dist)[0]
           if (it) onHer = it.uuid
           return it ? 'attacked' : null
         }
@@ -116,8 +116,8 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
             p.crowd = one === false
             if (!one) throw fail('NO_TARGET', { target })
             from = (await c.state())?.pos?.map(Math.floor)
-          } else { // a skeleton hits from afar
-            await rest(c, { item, got, fit: FIT_ANY, attacked: underAttack(16) })
+          } else { // shot from afar she goes on resting: cover is the body's work
+            await rest(c, { item, got, fit: FIT_ANY, attacked: underAttack() })
             one = onHer ?? target
           }
           // Arrows never hit an enderman

@@ -7,7 +7,7 @@ const FIT = 18 // of 20 health, for those that have killed her in iron armour
 export const FIT_ANY = 14 // for any other monster
 const HEALS = 18 // food: below this no health comes back by itself
 const REST_SEC = 90
-const REACH = 16 // blocks: this near, her target can be what hits her
+const REACH = 6 // blocks: from further away it is an archer, and going for one while weak has killed her
 
 /**
  * Eats and waits until she is fit for a fight. Fails when that does not happen: another fight would kill her.

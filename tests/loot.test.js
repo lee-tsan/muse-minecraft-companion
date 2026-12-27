@@ -208,12 +208,16 @@ test('a scratch, or a cow, is no reason to wait, and neither is one that is hitt
     assert.equal(await order(w, 'attack', { target }), null)
     assert.equal(w.fights, 1)
   }
-  for (const [type, fights] of [['zombie', 1], ['skeleton', 0]]) { // one that she is not after is no reason to start a fight
+  // Neither one that she is not after, nor an archer that hits her from afar, is a reason to go out weak
+  for (const [cmd, args, type, d, fights] of [
+    ['attack', { target: 'zombie' }, 'zombie', 3, 1], ['attack', { target: 'zombie' }, 'skeleton', 3, 0], ['attack', { target: 'skeleton' }, 'skeleton', 12, 0],
+    ['hunt_item', { item: 'bone', count: 1 }, 'skeleton', 3, 1], ['hunt_item', { item: 'bone', count: 1 }, 'skeleton', 12, 0],
+  ]) {
     const w = hurt({ hp: 12, food: 18 })
-    w.c.ctx.bridge.look = async () => ({ ok: true, entities: [{ type, dist: 9, uuid: 'u', pos: [9, 64, 0] }] })
+    w.c.ctx.bridge.look = async () => ({ ok: true, entities: [{ type, dist: d, uuid: 'u', pos: [d, 64, 0] }] })
     setTimeout(() => { w.hp = 7 }, 100)
-    assert.equal((await order(w, 'attack', { target: 'zombie' }))?.err.code, fights ? undefined : 'TOO_WEAK')
-    assert.equal(w.fights, fights, type)
+    assert.equal((await order(w, cmd, args))?.err.code, fights ? undefined : 'TOO_WEAK')
+    assert.equal(w.fights, fights, `${cmd} ${type} ${d}`)
   }
 })
 
