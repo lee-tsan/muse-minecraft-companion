@@ -17,7 +17,7 @@ const NAMES = {
   bread: ['麵包'], apple: ['蘋果'], golden_apple: ['金蘋果'], carrot: ['胡蘿蔔', '紅蘿蔔'], potato: ['馬鈴薯'], baked_potato: ['烤馬鈴薯'], wheat: ['小麥'], wheat_seeds: ['小麥種子', '種子'],
   beef: ['生牛肉'], cooked_beef: ['牛排', '熟牛肉'], porkchop: ['生豬肉'], cooked_porkchop: ['熟豬肉', '豬排'], chicken: ['生雞肉'], cooked_chicken: ['熟雞肉', '烤雞'],
   mutton: ['生羊肉'], cooked_mutton: ['熟羊肉'], cod: ['生鱈魚'], cooked_cod: ['熟鱈魚'], salmon: ['生鮭魚', '鮭魚'], cooked_salmon: ['熟鮭魚'], tropical_fish: ['熱帶魚'], pufferfish: ['河豚'], nautilus_shell: ['鸚鵡螺殼'], lily_pad: ['睡蓮'], name_tag: ['命名牌'], egg: ['雞蛋', '蛋'], sugar_cane: ['甘蔗'], sugar: ['糖'], melon_slice: ['西瓜片', '西瓜'], sweet_berries: ['甜莓'],
-  string: ['線'], leather: ['皮革'], feather: ['羽毛'], bone: ['骨頭'], bone_meal: ['骨粉'], gunpowder: ['火藥'], rotten_flesh: ['腐肉'], spider_eye: ['蜘蛛眼'], ender_pearl: ['終界珍珠'],
+  string: ['線'], leather: ['皮革'], feather: ['羽毛'], bone: ['骨頭'], bone_meal: ['骨粉'], gunpowder: ['火藥'], rotten_flesh: ['腐肉'], spider_eye: ['蜘蛛眼'], ender_pearl: ['終界珍珠', '珍珠', '終界使者珍珠'],
   blaze_rod: ['烈焰棒'], slime_ball: ['史萊姆球'], white_wool: ['羊毛'], paper: ['紙'], book: ['書'], rail: ['鐵軌'], tnt: ['炸藥'], saddle: ['鞍'],
   elytra: ['鞘翅', '翅膀'], firework_rocket: ['煙火', '煙火火箭', '火箭'],
   enchanting_table: ['附魔台'], bookshelf: ['書架'], totem_of_undying: ['不死圖騰', '圖騰'], crossbow: ['弩'], trident: ['三叉戟'], enchanted_book: ['附魔書'],
@@ -165,6 +165,7 @@ Object.assign(RECIPES, {
   brewing_stand: [1, { blaze_rod: 1, cobblestone: 3 }], smithing_table: [1, { iron_ingot: 2, planks: 4 }], loom: [1, { string: 2, planks: 2 }], cartography_table: [1, { paper: 2, planks: 4 }],
   fletching_table: [1, { flint: 2, planks: 4 }], stonecutter: [1, { iron_ingot: 1, stone: 3 }], flower_pot: [1, { brick: 3 }],
 })
+for (const c of ['light_gray', 'gray', 'black', 'brown', 'red', 'orange', 'yellow', 'lime', 'green', 'cyan', 'light_blue', 'blue', 'purple', 'magenta', 'pink']) RECIPES[`${c}_bed`] = [1, { [`${c}_wool`]: 3, planks: 3 }]
 const TOOL_COST = { sword: [2, 1], pickaxe: [3, 2], axe: [3, 2], shovel: [1, 2], hoe: [2, 2] }
 const TOOL_MATERIAL = { wooden: 'planks', stone: 'cobblestone', iron: 'iron_ingot', golden: 'gold_ingot', diamond: 'diamond' }
 for (const [m, mat] of Object.entries(TOOL_MATERIAL)) for (const [t, [n, s]] of Object.entries(TOOL_COST)) RECIPES[`${m}_${t}`] = [1, { [mat]: n, stick: s }]

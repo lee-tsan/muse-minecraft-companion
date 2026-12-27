@@ -189,6 +189,17 @@ export class Memory {
     this.save('world')
   }
 
+  // ---- the store room ----
+  /** { min, max, pos, dim }, pos is where the player stood. Null when none was named. */
+  get depot() {
+    return this.world.depot ?? null
+  }
+
+  setDepot(depot) {
+    this.world.depot = depot && { ...depot, at: this.now() }
+    this.save('world')
+  }
+
   // ---- facts ----
   addFact({ text, key: k, pos, tags = [], pinned = false }) {
     const at = this.now(), v = ++this.facts.version

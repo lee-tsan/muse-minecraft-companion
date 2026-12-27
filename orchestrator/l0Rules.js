@@ -5,6 +5,9 @@ import { harvestOrder } from './crops.js'
 import { giftQuestion } from './gifts.js'
 import { clearBox, clearOrder, sortOrder, torchOrder, tunnelOrder } from './chores.js'
 import { breedOrder, exploreOrder, fishOrder, milkOrder, pickupOrder, shearOrder, standGuardOrder } from './life.js'
+import { storageOrder } from './storage.js'
+import { lootOrder } from './loot.js'
+import { villageOrder } from './village.js'
 import { boneMealOrder, enchantOrder, remedyOrder } from './gear.js'
 
 const WINDOW_MS = 15000
@@ -61,6 +64,10 @@ const RULES = [
   ['thanks', /^(謝|謝謝|謝謝你|謝啦|感謝|感恩|thanks|thankyou|thx|3q)$/],
   ['hello', /^(你好|哈囉|嗨|嘿|安安|早|早安|午安|在嗎|hi|hello|hey)$/],
 ]
+const SPOT = '(?:這裡|這邊|這個(?:位置|地方|點))'
+const PLACE_NAME = '(?:我們的|我的)?((?!.*(?:保護區|什麼|哪|誰|嗎|不是|沒有|很|太|好像|有點))[^\\s]{1,12}?)'
+/** "記住這裡是礦坑", "把這裡記成礦坑": the model answers "noted already" when it knows the name, and the place is never put right */
+const MARK_PLACE = new RegExp(`^(?:請|麻煩|幫我|你)*(?:記住|記得|記一下|標記)(?:一下)?${SPOT}(?:就)?(?:是|叫做|叫|為|成)${PLACE_NAME}(?:了|喔|哦|吧)?$|^(?:請|麻煩|幫我|你)*(?:把)?${SPOT}(?:標記|記)(?:成|為|作|做)${PLACE_NAME}(?:了|喔|哦|吧)?$`)
 const YES = /^(好|好啊|好喔|好的|要|可以|嗯|嗯嗯|對|對啊|ok|okay|yes|y|繼續|開始|做|沒問題|麻煩你了)$/
 const NO = /^(不|不要|不用|不用了|不要了|先不要|先不用|算了|取消|別|不好|no|n|等等再說|之後再說)$/
 // Endings that change nothing. 了 stays, it is part of the patterns.
@@ -142,9 +149,15 @@ export function matchRule(text, { pending = false, waypoints = [], people = [] }
   if (new RegExp(`^(?:請)?(?:幫我)?(?:把)?(?:我(?:所)?在的)?這(?:棟|間|座|個)${BUILDING}?(?:設定成|設定為|設成|設為|當作|當成|變成|劃成|是)保護區$|^保護(?:我(?:所)?在的)?這(?:棟|間|座|個)${BUILDING}?$|^protectthis(?:building|house)$`).test(flat)) return { rule: 'protect', building: true }
   const guard = flat.match(/^(?:把)?(?:這裡|這邊|這附近|我這)(?:設定成|設定為|設成|設為|當作|是|劃成)?保護區(?:(\d{1,3})格)?$|^保護(?:這裡|這邊|這附近)(?:(\d{1,3})格)?$/)
   if (guard) return { rule: 'protect', size: Number(guard[1] ?? guard[2] ?? 0) || null }
+  const village = villageOrder(flat, findCount)
+  if (village) return village
+  const store = storageOrder(flat)
+  if (store) return store
   const post = standGuardOrder(flat)
   if (post) return { rule: 'stand_guard', ...post }
   if (guardOrder(parts.join(''))) return { rule: 'guard' }
+  const loot = lootOrder(flat, text)
+  if (loot) return { rule: 'loot', ...loot }
   const attack = attackOrder(parts.join(''), text, people)
   if (attack) return { rule: 'attack', ...attack }
   const crop = harvestOrder(parts.join('')) ?? harvestOrder(text)
@@ -190,6 +203,8 @@ export function matchRule(text, { pending = false, waypoints = [], people = [] }
     const name = waypoints.find(w => w.toLowerCase() === go[1])
     if (name) return { rule: 'go', name }
   }
+  const mark = parts.length <= 2 && parts.join('').match(MARK_PLACE)
+  if (mark) return { rule: 'mark_place', name: mark[1] ?? mark[2] }
   // "記住 X" is a fact, but "記住這裡是 X" is a waypoint and needs the position
   const fact = text.trim().match(/^(?:請|麻煩)?(?:你)?(?:幫我)?(?:要)?(?:記住|記得|記一下|記下來)[\s,，:：]*(.{2,})$/s)
   if (fact && !/這裡|這邊|這個位置|這個地方|這個點|目前位置|[?？嗎]\s*$/.test(fact[1]) && !/^(去|要去|拿|帶|幫|給)/.test(fact[1])) return { rule: 'remember', text: fact[1].trim() }

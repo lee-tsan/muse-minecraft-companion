@@ -7,9 +7,14 @@ import { ActionError, DIM_LABEL, Interrupted, fail } from '../errors.js'
 import { SMELT, countOf, gatherTarget, idsOf, isEasy, isKept, itemLabel, looseLabel, pickaxeFor, planObtain, smeltInputs } from '../items.js'
 import { dist } from '../memory.js'
 import { WORK, lifeChange } from '../villagers.js'
-import { mobLabel } from '../mobs.js'
+import { isMonster, mobLabel } from '../mobs.js'
 import { FOOD, STRUCTURE_LABEL } from '../life.js'
 import { enchantText } from '../gear.js'
+import { storageSkills } from './storage.js'
+import { lootSkills } from './loot.js'
+import { FIT_ANY, rest, struck } from './heal.js'
+import { villageSkills } from './village.js'
+import { shutGates } from './gates.js'
 
 const OBTAIN_SEC = 25
 const OBTAIN_RANGE = 16
@@ -281,6 +286,8 @@ async function nearPlayer(c, player, fn) {
   }
 }
 
+const resolveKind = target => (/^\d+$|^[0-9a-f]{8}-/i.test(target) ? null : target)
+
 const skills = {
   /** Following means joining in as well: what the player attacks, she attacks. guard: false is only walking along. */
   async follow(c, { player, ...args }) {
@@ -295,8 +302,12 @@ const skills = {
     const ok = named || c.lifeOk?.targets?.includes(a.target)
     const gained = {}
     let type
+    // The target can be an id or a uuid, and without one it is what the player looks at
+    const near = a.target && !resolveKind(a.target) ? await c.ctx.bridge.look?.('/entities?range=64') : null
+    const foe = a.target ? resolveKind(a.target) ?? near?.entities?.find(e => [e.uuid, String(e.id)].includes(String(a.target)))?.type : c.speaker?.lookEntity?.type
     // One at a time, so that a retry does not kill too many
     while ((c.progress.killed ?? 0) < want) {
+      if (!named && isMonster(foe)) await rest(c, { fit: FIT_ANY, killed: c.progress.killed ?? 0, attacked: struck(c, foe) })
       const { evidence } = await c.act('attack', { ...a, count: 1, ...(ok && { confirmed: true }) }, { timeoutSec: FIGHT_SEC, brave: true }).catch(e => {
         if (e.err?.code !== 'NO_TARGET') throw e
         throw new ActionError({ ...e.err, evidence: { ...e.err.evidence, target: name ?? a.target, killed: c.progress.killed ?? 0 } }, e)
@@ -317,6 +328,8 @@ const skills = {
   async go_waypoint(c, a) {
     const w = c.memory.findWaypoint(a.name)
     if (!w) throw fail('UNKNOWN_WAYPOINT', { name: a.name })
+    const dim = (await c.state())?.dim
+    if (w.dim && dim && w.dim !== dim) return skills.goto(c, { dim: w.dim, pos: w.pos, range: 2 })
     return (await walk(c, { pos: w.pos, range: 2 })).evidence
   },
 
@@ -589,6 +602,9 @@ skills.sort_chests = async (c, a) => {
   }
 }
 
+Object.assign(skills, storageSkills({ useChest, walk, obtain: (c, a) => skills.obtain(c, a), place: (c, a) => skills.place_block(c, a) }))
+Object.assign(skills, lootSkills({ walk, pickUp, obtain: (c, a) => skills.obtain(c, a), travel: (c, a) => skills.goto(c, a) }))
+
 /** From protocol 6 on: animals, fishing, standing guard, picking things up and looking for structures. */
 const life = c => (c.ctx.bridge?.protocol ?? 1) >= 6
 const recode = (e, code, evidence = e.err?.evidence) => new ActionError({ ...e.err, ...fail(code, evidence).err }, e)
@@ -602,10 +618,11 @@ async function lacking(act, codes, fix) {
     return (await act()).evidence
   }
 }
+const PENS = new Set(['breed', 'shear', 'milk'])
 function lifeSkill(cmd, run) {
   skills[cmd] = async (c, a) => {
     if (!life(c)) throw fail('LIFE_UNSUPPORTED')
-    return run(c, a)
+    return PENS.has(cmd) ? shutGates(c, () => run(c, a)) : run(c, a)
   }
 }
 lifeSkill('breed', async (c, a) => {
@@ -802,12 +819,18 @@ skills.villager_gift = async (c, a) => {
   return { ...evidence, accepted: true, given: c.progress.given, ...(Number.isFinite(after) && Number.isFinite(change) && { hearts_before: after - change, hearts_after: after }) }
 }
 
+Object.assign(skills, villageSkills({
+  walk, obtain: (c, a) => skills.obtain(c, a), shear: (c, a) => skills.shear(c, a), place: (c, a) => skills.place_block(c, a), talk: (c, a) => skills.villager_talk(c, a),
+  // Not villager_gift: that one counts what one order gave in all
+  gift: async (c, a) => (await nearVillager(c, a.villager, () => c.act('villager_gift', a))).evidence,
+}))
+
 export const hasSkill = cmd => Object.hasOwn(skills, cmd)
 
 /** What a skill sees: the running task's tools plus the world. One per call, because `progress` belongs to the call. */
 export class SkillContext {
-  constructor(ctx, { memory, requester, speaker, here, progress, saveProgress = () => {}, tell = () => {}, locate = async () => null, lifeOk = null, portalOk = false, dialogue = () => null, findVillager = async () => null, workCheckMs = 6000, stallMs = 45000, pickUpMs = 800, budget }) {
-    Object.assign(this, { lifeOk, portalOk, dialogue, findVillager, workCheckMs, stallMs, pickUpMs, ctx, memory, requester, speaker, here, progress, saveProgress, tell, locate, stepBudget: budget })
+  constructor(ctx, { memory, requester, speaker, here, progress, saveProgress = () => {}, tell = () => {}, locate = async () => null, lifeOk = null, portalOk = false, dialogue = () => null, findVillager = async () => null, workCheckMs = 6000, stallMs = 45000, pickUpMs = 800, gifts = null, budget }) {
+    Object.assign(this, { lifeOk, portalOk, dialogue, findVillager, workCheckMs, stallMs, pickUpMs, gifts, ctx, memory, requester, speaker, here, progress, saveProgress, tell, locate, stepBudget: budget })
   }
 
   async act(cmd, args, opts = {}) {
@@ -863,7 +886,7 @@ export async function runSkill(c, { cmd, args }, { retries = 2, delayMs = 500, o
   }
 }
 
-const LABEL = { follow: '跟隨', guard: '護衛', attack: '打', come: '過去找你', go_waypoint: '去', set_waypoint: '記地點', give_item: '拿給你', harvest: '收成', plant: '種', store: '放進箱子', take: '從箱子拿', gather: '採', obtain: '準備', smelt: '燒', sleep: '睡覺', eat: '吃東西', goto: '走過去', craft: '合成', equip: '換裝備', use_item: '使用', dig_block: '挖方塊', place_block: '放方塊', build_schematic: '照圖蓋', villager_talk: '跟村民聊天', villager_answer: '回答村民', villager_command: '請村民做事', villager_gift: '送村民', register_building: '登記房子', build_portal: '蓋地獄門', fly: '飛過去', tunnel: '挖隧道', clear_area: '清空那塊地', sort_chests: '整理箱子', breed: '餵動物', shear: '剪羊毛', milk: '擠奶', fish: '釣魚', stand_guard: '站崗', pickup: '撿東西', explore: '找地方', bone_meal: '用骨粉催熟', enchant: '附魔' }
+const LABEL = { follow: '跟隨', guard: '護衛', attack: '打', hunt_item: '打', expand_store: '在倉庫加箱子', add_beds: '在村子擺床', invite_adventurer: '邀請冒險者', come: '過去找你', go_waypoint: '去', set_waypoint: '記地點', give_item: '拿給你', harvest: '收成', plant: '種', store: '放進箱子', take: '從箱子拿', gather: '採', obtain: '準備', smelt: '燒', sleep: '睡覺', eat: '吃東西', goto: '走過去', craft: '合成', equip: '換裝備', use_item: '使用', dig_block: '挖方塊', place_block: '放方塊', build_schematic: '照圖蓋', villager_talk: '跟村民聊天', villager_answer: '回答村民', villager_command: '請村民做事', villager_gift: '送村民', register_building: '登記房子', build_portal: '蓋地獄門', fly: '飛過去', tunnel: '挖隧道', clear_area: '清空那塊地', sort_chests: '整理箱子', sort_store: '整理倉庫', move_to_store: '把箱子搬到倉庫', breed: '餵動物', shear: '剪羊毛', milk: '擠奶', fish: '釣魚', stand_guard: '站崗', pickup: '撿東西', explore: '找地方', bone_meal: '用骨粉催熟', enchant: '附魔' }
 
 /** "從箱子拿 火把 10 個", for talking to the player. */
 export function describeCall({ cmd, args = {} }) {
@@ -877,6 +900,29 @@ const sum = bag => Object.values(bag ?? {}).reduce((s, x) => s + x, 0)
 const things = (bag, top = 4) => {
   const all = Object.entries(bag ?? {}).filter(([, x]) => x > 0).sort((a, b) => b[1] - a[1])
   return all.slice(0, top).map(([k, x]) => `${itemLabel(k)} ${x} 個`).join('、') + (all.length > top ? ` 等 ${all.length} 樣` : '')
+}
+
+/** Where each kind of thing is now, and what did not work out. */
+function reportStore(cmd, ev) {
+  if (ev?.empty) return '那些箱子是空的，沒有東西要搬'
+  const by = new Map() // kinds that share a chest are told together
+  for (const [k, list] of Object.entries(ev?.places ?? {})) {
+    const at = list.slice(0, 3).map(p => p.join(', ')).join(' 和 ') + (list.length > 3 ? ` 等 ${list.length} 箱` : '')
+    by.set(at, [...(by.get(at) ?? []), k])
+  }
+  const where = [...by].map(([p, kinds]) => `${kinds.join('、')}在 ${p}`).join('；')
+  const did = cmd === 'sort_store'
+    ? ev?.moved ? `倉庫整理好了，${ev.chests} 個箱子之間搬了 ${ev.moved} 個東西` : '倉庫本來就分類好了'
+    : `搬好了，${ev?.moved ?? 0} 個東西放進倉庫了${ev?.tidied && !ev.stay ? '，倉庫裡原本的也一起分類好了' : ''}`
+  const trouble = [
+    (ev?.full || ev?.short) && '倉庫的箱子不夠放，要再多幾個箱子',
+    ev?.full && '放不下的我放回原來的箱子了',
+    ev?.stay && `有 ${ev.stay} 樣還沒歸位`,
+    sum(ev?.left) && `我身上還有 ${things(ev.left)}放不下`,
+    ev?.kept?.length && `${ev.kept.slice(0, 3).map(itemLabel).join('、')}我沒動，怕跟我自己的弄混`,
+    ev?.skipped?.length && `有 ${ev.skipped.length} 個箱子打不開或走不到`,
+  ].filter(Boolean)
+  return `${did}${where ? `。${where}` : ''}${trouble.length ? `。不過${trouble.join('，')}` : ''}`
 }
 
 /** What to say when a short errand is done. Null when there is nothing worth saying. */
@@ -893,6 +939,7 @@ export function reportCall({ cmd }, ev) {
       return ev.short ? `我只有 ${ev.given} 個${what}，都給你了${ground ? `，${ground}` : ''}` : ground
     }
     case 'attack': return `打倒${ev.killed > 1 ? ` ${ev.killed} 隻` : ''}${ev.label ?? (ev.target ? mobLabel(ev.target) : '那隻')}了`
+    case 'hunt_item': return `打到 ${ev.gained} 個${itemLabel(ev.item)}了，一共打倒 ${ev.killed} 隻${mobLabel(ev.target)}${ev.left?.length ? `。有 ${ev.left.length} 塊搭頂的石頭沒拆掉，在 ${ev.left[0].join(', ')} 旁邊` : ''}`
     case 'harvest': {
       const n = Object.values(ev?.harvested ?? {}).reduce((s, x) => s + x, 0)
       const kinds = Object.entries(ev?.harvested ?? {}).map(([k, x]) => `${cropLabel(k)} ${x} 株`).join('、')
@@ -911,6 +958,11 @@ export function reportCall({ cmd }, ev) {
       const moved = Object.values(ev?.moved ?? {}).reduce((s, x) => s + x, 0)
       return `${moved ? `整理好了，${ev.chests} 個箱子之間搬了 ${moved} 個東西` : `${ev?.chests ?? 0} 個箱子本來就整理好了`}${ev?.skipped?.length ? `；有些沒動：${ev.skipped.slice(0, 2).join('、')}` : ''}`
     }
+    case 'expand_store': return `倉庫多了 ${ev.placed} 個箱子${ev.placed < ev.count ? `，再多就會擋路了。還要更多的話，說「往外擴建倉庫」` : ''}。要我重新分類的話，說「整理倉庫」`
+    case 'add_beds': return `擺好 ${ev.placed} 張床了${ev.short ? `，還有 ${ev.short} 張找不到地方放` : ''}`
+    case 'invite_adventurer': return `${ev.name}答應留在村子了！${ev.beds ? `我多擺了 ${ev.beds} 張床，` : ''}${ev.gifts ? `送了 ${ev.gifts} 份小禮物` : ''}`.replace(/，$/, '')
+    case 'sort_store':
+    case 'move_to_store': return reportStore(cmd, ev)
     case 'breed': {
       const who = mobLabel(ev?.animal)
       const busy = (ev?.skipped ?? []).filter(s => s.why === 'not_ready').length

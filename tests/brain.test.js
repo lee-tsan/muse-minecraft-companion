@@ -835,6 +835,79 @@ test('what the player really typed: give me wood, what is the problem, hit the c
   assert.equal(brain.arbiter.current, null)
 })
 
+test('five pearls are counted in the bag, then handed over', async t => {
+  const { body, heard } = await withApp(t)
+  body.world.mobs = Array.from({ length: 9 }, (_, i) => ({ type: 'enderman', drops: i % 2 ? { ender_pearl: 1 } : {} }))
+  body.chat('Player1', '多慧，去打兩個珍珠給我')
+  await heard(/很容易死，我還缺鐵劍、鐵裝、食物。/)
+  body.chat('Player1', '不要')
+  await heard(/先不去/)
+  assert.equal(body.started.length, 0)
+  Object.assign(body.world.inv, { diamond_sword: 1, iron_helmet: 1, iron_chestplate: 1, iron_leggings: 1, bread: 5 })
+  body.chat('Player1', '多慧，去打兩個珍珠給我')
+  await heard(/我還缺鐵靴子。/)
+  body.world.inv.iron_boots = 1
+  body.chat('Player1', '多慧，去打兩個珍珠給我')
+  await heard(/我去打 2 個終界珍珠。.*有可能死掉/)
+  await until(() => body.started.some(a => a.cmd === 'give_item'), 8000)
+  assert.equal(body.started.filter(a => a.cmd === 'attack').length, 4)
+  const give = body.started.find(a => a.cmd === 'give_item').args
+  assert.deepEqual([give.item, give.count, give.player], ['ender_pearl', 2, 'Player1'])
+})
+
+test('a new adventurer: she goes and asks, asks first, or lets it be, as the player wants', async t => {
+  const { body, brain, memory, heard } = await withApp(t)
+  const asked = () => body.started.filter(a => a.cmd === 'villager_answer').length
+  const guest = n => ({ id: `guest-${n}`, name: `Guest${n}`, profession: 'adventurer', hearts: 0, pos: [3, 64, 3] })
+  body.world.village = { population: 2, maxPopulation: 5, buildings: [] }
+  body.chat('Player1', '多慧，村子還缺幾張床')
+  await heard(/2 個人、5 張床，還能再住 3 個人/)
+  body.world.villagers = [guest(1)]
+  brain.housekeeping()
+  await heard(/來了一位冒險者Guest1，我去邀請/)
+  await heard(/Guest1答應留在村子了/)
+  brain.housekeeping() // known by now
+  body.chat('Player1', '多慧，看到冒險者先問我')
+  await heard(/我先問你/)
+  body.world.villagers = [guest(2)]
+  brain.housekeeping()
+  await heard(/Guest2，要我去邀請/)
+  assert.equal(asked(), 1)
+  body.chat('Player1', '不要')
+  await heard(/好，不邀請/)
+  body.world.villagers = [guest(3)]
+  brain.housekeeping()
+  await heard(/Guest3，要我去邀請/)
+  body.world.stayAnswer = 'fail'
+  body.chat('Player1', '好')
+  await heard(/Guest3說還是想去冒險/)
+  assert.equal(asked(), 2)
+  body.chat('Player1', '多慧，不要自動邀請冒險者')
+  await heard(/不會自己去邀請/)
+  body.world.villagers = [guest(4)]
+  brain.housekeeping()
+  await wait(100)
+  assert.ok(!memory.world.adventurers['guest-4'])
+  assert.equal(asked(), 2)
+})
+
+test('a no while she is on her way to an adventurer calls it off, and she follows again', async t => {
+  const { body, brain, heard, arbiter } = await withApp(t)
+  body.chat('Player1', '多慧，跟著我')
+  await until(() => arbiter.base)
+  body.world.village = { population: 2, maxPopulation: 5, buildings: [] }
+  body.world.villagers = [{ id: 'guest-1', name: 'Guest1', profession: 'adventurer', hearts: 0, pos: [60, 64, 3] }]
+  body.stepMs = 200
+  brain.housekeeping()
+  await heard(/Guest1，我去邀請/)
+  body.chat('Player1', '不要')
+  await heard(/好，不邀請了/)
+  await wait(100)
+  assert.equal(arbiter.current, null)
+  assert.equal(arbiter.base?.player, 'Player1')
+  assert.equal(body.started.filter(a => a.cmd === 'villager_answer').length, 0)
+})
+
 test('attack with the bow, that one, a villager by name, and never a player', async t => {
   const { body, call, heard } = await withApp(t)
   const sent = () => body.started.filter(a => a.cmd === 'attack').map(a => a.args)
@@ -1076,4 +1149,23 @@ test('harvest: heard in Chinese and English, the field is where the player is, a
   await until(() => body.started.length > before && body.started.at(-1).cmd === 'harvest')
   assert.deepEqual(body.started.at(-1).args.avoid, [{ min: [-5, 60, -5], max: [1, 70, 1] }])
   assert.equal(body.started.at(-1).args.crop, undefined)
+})
+
+test('a place is written down with its world, put right when said again, and never where she stands herself', async t => {
+  const { body, memory, heard } = await setup(t, { answers: { 牧場: { route: 'direct', ack: '記住了', calls: ['set_waypoint 牧場'] } } })
+  body.world.dim = 'the_nether'
+  body.chat('Player1', '多慧，記住這裡是扭曲森林')
+  await heard(/^記住了，「扭曲森林」在 5, 64, 5/)
+  assert.deepEqual([memory.world.waypoints.扭曲森林.pos, memory.world.waypoints.扭曲森林.dim], [[5, 64, 5], 'the_nether'])
+  body.world.players.Player1 = [8, 64, 8]
+  body.chat('Player1', '多慧，把這裡記成扭曲森林')
+  await heard(/^記住了，「扭曲森林」改成 8, 64, 8/)
+  body.world.players = {}
+  body.said.length = 0
+  body.chat('Player1', '多慧，記住這裡是礦坑', { pos: null })
+  await heard(/我看不到你/)
+  body.said.length = 0
+  body.chat('Player1', '多慧，這邊以後叫牧場', { pos: null })
+  await heard(/我看不到你/)
+  assert.deepEqual(Object.keys(memory.world.waypoints), ['扭曲森林'])
 })

@@ -163,7 +163,7 @@ export class PlanTask {
       const s = await ctx.bridge.state().catch(() => null)
       Object.assign(rec, { result, sec: Math.round((now() - rec.started_at) / 100) / 10, end_pos: s?.pos?.map(Math.floor) ?? null, ...extra })
     }
-    const c = new SkillContext(ctx, { memory: deps.memory, requester: this.requester, speaker: null, progress, saveProgress: () => this.save(), tell: deps.say, locate: deps.locate, lifeOk: this.saved.plan.life_ok, dialogue: deps.dialogue, findVillager: deps.findVillager, readDesign: deps.readDesign, workCheckMs: deps.workCheckMs, stallMs: deps.stallMs, budget: ctx.budget(step.timeout_sec) })
+    const c = new SkillContext(ctx, { memory: deps.memory, requester: this.requester, speaker: null, progress, saveProgress: () => this.save(), tell: deps.say, locate: deps.locate, lifeOk: this.saved.plan.life_ok, dialogue: deps.dialogue, findVillager: deps.findVillager, gifts: deps.gifts, readDesign: deps.readDesign, workCheckMs: deps.workCheckMs, stallMs: deps.stallMs, budget: ctx.budget(step.timeout_sec) })
     const seen = {}
     for (let attempt = 0; ; attempt++) {
       try {
