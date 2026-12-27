@@ -85,7 +85,7 @@ const TABLE = {
   WRONG_DIM: ['ask_player', false, e => `${e?.label ?? '那個'}在${DIM_LABEL[e?.need] ?? '別的維度'}，要先去${DIM_LABEL[e?.need] ?? '那裡'}`],
   NO_STORE: ['ask_player', false, '我還不知道倉庫在哪。你站在倉庫裡跟我說「這裡是倉庫」，我就記住'],
   NO_DROP: ['ask_player', false, '這個東西不是打怪掉的'],
-  TOO_WEAK: ['ask_player', false, e => `我受傷還沒好（血 ${e?.hp ?? '很少'}），再打會死，先停下來${e?.gained ? `。已經拿到 ${e.gained} 個${itemLabel(e.item)}` : ''}。給我一點吃的，等一下再叫我`],
+  TOO_WEAK: ['ask_player', false, e => `我受傷還沒好（血 ${e?.hp ?? '很少'}），再打會死，先停下來${e?.gained ? `。已經拿到 ${e.gained} 個${itemLabel(e.item)}` : e?.killed ? `。已經打倒 ${e.killed} 隻` : ''}。給我一點吃的，等一下再叫我`],
   PULLED_BACK: ['ask_player', false, () => '太危險了，我先退回來'],
   NO_FOREST: ['ask_player', false, e => `${e?.known ? '我走不到你標記的扭曲森林' : '我在地獄找不到能走到扭曲森林的路'}，所以沒打珍珠${e?.back ? '，已經回來了' : '，現在還在地獄，沒走回去'}。帶我到森林附近，說「記住這裡是扭曲森林」，下次我就從那裡找`],
   HUNT_SHORT: ['ask_player', false, e => `${e?.gained ? `只打到 ${e.gained} 個${itemLabel(e.item)}，` : `沒打到${itemLabel(e?.item)}，`}${e?.killed ? `打倒 ${e.killed} 隻${mobLabel(e.target)}，` : ''}${e?.crowd ? `剩下的${mobLabel(e.target)}都擠在一起，我一個人打會死，` : e?.noSpot ? '這裡沒有平坦又離岩漿夠遠的地方可以搭頂，' : `附近找不到${mobLabel(e?.target)}了`}${e?.crowd ? '要的話跟我一起去打' : e?.noSpot ? '帶我到平坦一點的地方再叫我' : e?.nether ? '，換個有終界使者的地方再叫我' : e?.target === 'blaze' ? '，牠們在地獄要塞' : '，晚上比較容易遇到'}${e?.left?.length ? `。有 ${e.left.length} 塊搭頂的石頭沒拆掉，在 ${e.left[0].join(', ')} 旁邊` : ''}`],

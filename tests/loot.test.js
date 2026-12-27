@@ -5,6 +5,7 @@ import { ActionError } from '../orchestrator/errors.js'
 import { matchRule } from '../orchestrator/l0Rules.js'
 import { describeCall, reportCall, runSkill } from '../orchestrator/skills/index.js'
 import { explain } from '../orchestrator/errors.js'
+import { rest } from '../orchestrator/skills/heal.js'
 
 test('what counts as an order for drops', () => {
   const pearls = { rule: 'loot', item: 'ender_pearl', count: 5 }
@@ -159,4 +160,70 @@ test('hit while she rests: she fights back', async () => {
   setTimeout(() => { hp = 5.6 }, 100)
   assert.equal((await hunt(w, 1)).gained, 1)
   assert.deepEqual(w.attacks.map(a => a.target), ['x'])
+})
+
+/** hp and food as given, and an attack that must not happen while she is weak */
+function hurt({ hp, food, meals = 0 }) {
+  const w = world({ herds: [0] })
+  Object.assign(w, { hp, food, eaten: 0, fights: 0 })
+  w.c.restMs = 1200
+  w.c.state = async () => ({ pos: w.pos, dim: 'overworld', hp: w.hp, food: w.food, inv: { ...w.inv } })
+  w.c.act = async (cmd, a) => {
+    if (cmd === 'eat') {
+      if (w.eaten >= meals) throw new ActionError({ code: 'MISSING_MATERIAL', action: 'prereq', evidence: {} })
+      w.eaten++
+      Object.assign(w, { hp: 20, food: 20 })
+      return { evidence: {} }
+    }
+    assert.equal(cmd, 'attack')
+    w.fights++
+    w.inv.bone = (w.inv.bone ?? 0) + 1
+    return { evidence: { type: 'skeleton', killed: 1, gained: {}, onGround: [] } }
+  }
+  return w
+}
+const order = (w, cmd, args) => runSkill(w.c, { cmd, args }).then(() => null, e => e)
+
+test('badly hurt with nothing to eat she does not go out, whatever she is sent to fight', async () => {
+  for (const [cmd, args] of [['hunt_item', { item: 'bone', count: 3 }], ['attack', { target: 'zombie', count: 2 }], ['attack', { target: 'hostile' }]]) {
+    const w = hurt({ hp: 6, food: 8 })
+    const e = await order(w, cmd, args)
+    assert.equal(e?.err?.code, 'TOO_WEAK', cmd)
+    assert.match(explain(e.err), /血 6.*再打會死/)
+    assert.deepEqual([w.fights, w.walks.length, w.said], [0, 0, []])
+  }
+})
+
+test('with food she eats first and then goes', async () => {
+  for (const [cmd, args] of [['hunt_item', { item: 'bone', count: 1 }], ['attack', { target: 'zombie' }]]) {
+    const w = hurt({ hp: 6, food: 8, meals: 1 })
+    assert.equal(await order(w, cmd, args), null)
+    assert.deepEqual([w.eaten, w.fights, w.said], [1, 1, ['我先補一下血再打']])
+  }
+})
+
+test('a scratch, or a cow, is no reason to wait, and neither is one that is hitting her', async () => {
+  for (const [hp, target] of [[14, 'zombie'], [6, 'cow']]) {
+    const w = hurt({ hp, food: 8 })
+    assert.equal(await order(w, 'attack', { target }), null)
+    assert.equal(w.fights, 1)
+  }
+  for (const [type, fights] of [['zombie', 1], ['skeleton', 0]]) { // one that she is not after is no reason to start a fight
+    const w = hurt({ hp: 12, food: 18 })
+    w.c.ctx.bridge.look = async () => ({ ok: true, entities: [{ type, dist: 9, uuid: 'u', pos: [9, 64, 0] }] })
+    setTimeout(() => { w.hp = 7 }, 100)
+    assert.equal((await order(w, 'attack', { target: 'zombie' }))?.err.code, fights ? undefined : 'TOO_WEAK')
+    assert.equal(w.fights, fights, type)
+  }
+})
+
+test('only an empty bag is a reason to give up at once, and under her roof not even that', async () => {
+  const waits = async (code, opts) => {
+    const w = hurt({ hp: 6, food: 8 })
+    w.c.act = async () => { throw new ActionError({ code, action: 'retry', evidence: {} }) }
+    const t = Date.now()
+    await assert.rejects(rest(w.c, opts), e => e.err.code === 'TOO_WEAK')
+    return Date.now() - t >= w.c.restMs
+  }
+  assert.deepEqual(await Promise.all([waits('MISSING_MATERIAL', {}), waits('CMD_TIMEOUT', {}), waits('MISSING_MATERIAL', { patient: true })]), [false, true, true])
 })

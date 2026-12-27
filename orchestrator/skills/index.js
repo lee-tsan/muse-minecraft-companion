@@ -7,11 +7,12 @@ import { ActionError, DIM_LABEL, Interrupted, fail } from '../errors.js'
 import { SMELT, countOf, gatherTarget, idsOf, isEasy, isKept, itemLabel, looseLabel, pickaxeFor, planObtain, smeltInputs } from '../items.js'
 import { dist } from '../memory.js'
 import { WORK, lifeChange } from '../villagers.js'
-import { mobLabel } from '../mobs.js'
+import { isMonster, mobLabel } from '../mobs.js'
 import { FOOD, STRUCTURE_LABEL } from '../life.js'
 import { enchantText } from '../gear.js'
 import { storageSkills } from './storage.js'
 import { lootSkills } from './loot.js'
+import { FIT_ANY, rest, struck } from './heal.js'
 import { villageSkills } from './village.js'
 import { shutGates } from './gates.js'
 
@@ -285,6 +286,8 @@ async function nearPlayer(c, player, fn) {
   }
 }
 
+const resolveKind = target => (/^\d+$|^[0-9a-f]{8}-/i.test(target) ? null : target)
+
 const skills = {
   /** Following means joining in as well: what the player attacks, she attacks. guard: false is only walking along. */
   async follow(c, { player, ...args }) {
@@ -299,8 +302,12 @@ const skills = {
     const ok = named || c.lifeOk?.targets?.includes(a.target)
     const gained = {}
     let type
+    // The target can be an id or a uuid, and without one it is what the player looks at
+    const near = a.target && !resolveKind(a.target) ? await c.ctx.bridge.look?.('/entities?range=64') : null
+    const foe = a.target ? resolveKind(a.target) ?? near?.entities?.find(e => [e.uuid, String(e.id)].includes(String(a.target)))?.type : c.speaker?.lookEntity?.type
     // One at a time, so that a retry does not kill too many
     while ((c.progress.killed ?? 0) < want) {
+      if (!named && isMonster(foe)) await rest(c, { fit: FIT_ANY, killed: c.progress.killed ?? 0, attacked: struck(c, foe) })
       const { evidence } = await c.act('attack', { ...a, count: 1, ...(ok && { confirmed: true }) }, { timeoutSec: FIGHT_SEC, brave: true }).catch(e => {
         if (e.err?.code !== 'NO_TARGET') throw e
         throw new ActionError({ ...e.err, evidence: { ...e.err.evidence, target: name ?? a.target, killed: c.progress.killed ?? 0 } }, e)

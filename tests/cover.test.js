@@ -326,3 +326,27 @@ test('one that stays angry and never comes does not hold her for good', async ()
   assert.ok(n >= 4 && n <= 12, String(n))
   assert.equal(w.l.put.size, 0)
 })
+
+test('hurt under her roof with nothing to eat: she waits there as long as before, and does not take it down at once', async () => {
+  const w = hunter()
+  w.c.restMs = 1200
+  const { act, state } = w.c
+  w.c.state = async () => ({ ...await state(), food: 8 })
+  let hurtAt = null, downAt = null
+  w.c.act = async (cmd, a) => {
+    if (cmd === 'eat') throw new ActionError({ code: 'MISSING_MATERIAL', action: 'prereq', evidence: {} })
+    if (cmd === 'dig_block' && hurtAt) downAt ??= Date.now()
+    const r = await act(cmd, a)
+    if (cmd === 'attack' && w.fights.length === 1) { // one pearl of three
+      w.hp = 6
+      w.mobs = 0
+      hurtAt = Date.now()
+    }
+    return r
+  }
+  w.mobs = 1
+  const e = await hunt(w, 3).then(() => null, x => x)
+  assert.equal(e.err.code, 'TOO_WEAK')
+  assert.ok(downAt - hurtAt >= w.c.restMs, `${downAt - hurtAt}`)
+  assert.equal(w.l.put.size, 0)
+})

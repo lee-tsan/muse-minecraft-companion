@@ -2,14 +2,16 @@
 import { findCount } from './items.js'
 
 // id: [label, ...other names]. The labels are the names in the game.
-const NAMES = {
-  // hostile
+const MONSTERS = {
   zombie: ['殭屍', '僵屍', '喪屍'], husk: ['屍殼'], drowned: ['沉屍', '溺屍'], zombie_villager: ['殭屍村民'], skeleton: ['骷髏', '骷髏弓箭手', '小白'], stray: ['流髑'], bogged: ['沼骸'],
   wither_skeleton: ['凋零骷髏'], wither: ['凋零怪', '凋靈', '凋零', '凋零王'], creeper: ['苦力怕', '爬行者'], spider: ['蜘蛛'], cave_spider: ['洞穴蜘蛛', '毒蜘蛛'], enderman: ['終界使者', '小黑', '安德'],
   endermite: ['終界蟎'], silverfish: ['蠹魚'], witch: ['女巫', '巫婆'], slime: ['史萊姆'], magma_cube: ['岩漿立方怪', '岩漿怪', '岩漿史萊姆'], phantom: ['夜魅', '幻翼'], blaze: ['烈焰使者', '烈焰人'],
   ghast: ['地獄幽靈', '惡魂'], piglin: ['豬布林'], piglin_brute: ['豬布林蠻兵'], zombified_piglin: ['殭屍化豬布林', '殭屍豬人', '豬人'], hoglin: ['豬布獸'], zoglin: ['豬屍獸'], pillager: ['掠奪者'],
   vindicator: ['衛道士'], evoker: ['喚魔者'], vex: ['惱鬼'], ravager: ['劫毀獸'], guardian: ['深海守衛'], elder_guardian: ['遠古深海守衛'], shulker: ['界伏蚌'], breeze: ['旋風使者'], warden: ['伏守者', '監守者'],
   ender_dragon: ['終界龍', '末影龍'], 'mca:grim_reaper': ['死神', '死神怪', '收割者'],
+}
+const NAMES = {
+  ...MONSTERS,
   // the rest
   cow: ['牛', '乳牛'], mooshroom: ['哞菇', '蘑菇牛'], pig: ['豬'], sheep: ['綿羊', '羊'], chicken: ['雞'], rabbit: ['兔子', '兔'], goat: ['山羊'], horse: ['馬'], donkey: ['驢子', '驢'], mule: ['騾子'], llama: ['駱馬', '羊駝'],
   camel: ['駱駝'], wolf: ['狼'], fox: ['狐狸'], cat: ['貓'], ocelot: ['山貓'], parrot: ['鸚鵡'], panda: ['貓熊', '熊貓'], polar_bear: ['北極熊'], bat: ['蝙蝠'], bee: ['蜜蜂'], squid: ['魷魚'], glow_squid: ['螢光魷魚'],
@@ -27,6 +29,8 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 const bare = id => String(id ?? '').trim().toLowerCase().replace(/^minecraft:/, '')
 export const isPerson = id => PEOPLE.has(bare(id))
+/** Something that hits back. Creatures of mods that are not known here count too. */
+export const isMonster = id => !!id && !isPerson(id) && (bare(id) === 'hostile' || Object.hasOwn(MONSTERS, bare(id)) || !Object.hasOwn(NAMES, bare(id)))
 export const mobLabel = id => NAMES[bare(id)]?.[0] ?? (UUID.test(id ?? '') ? '那隻' : bare(id).replace(/^\w+:/, '').replaceAll('_', ' '))
 
 /** "凋零怪", "the withers", "mca:grim_reaper" or the uuid of one creature -> what the body calls it. Null when it is no creature. */

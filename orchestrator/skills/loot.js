@@ -5,6 +5,7 @@ import { countOf } from '../items.js'
 import { dist } from '../memory.js'
 import { CLEAR, COVER_BLOCKS, COVER_NEEDS, coverSpot, nookSpot, reachFrom } from '../cover.js'
 import { DROPS } from '../loot.js'
+import { BLOW, FIT_ANY, rest } from './heal.js'
 
 const RING = 56
 const CORNERS = 8
@@ -21,9 +22,6 @@ const TOO_NEAR = 8 // blocks: she lets go of one that gets this near to another
 // Against a single one she does not turn round, however badly hurt: it teleports after her and hits her in the back, and
 // she has died that way with four health of it to go
 const CLOSE = 6 // blocks: this one can be what hits her
-const BLOW = 2 // health
-const FIT = 18 // of 20 health, before the next fight
-const REST_SEC = 90
 const ALWAYS_ALONE = new Set(['enderman', 'blaze'])
 const PUMPKIN = 'carved_pumpkin' // with this on her head endermen do not mind being looked at
 
@@ -47,26 +45,6 @@ const ROUNDS = 3 // of fighting on against one that stays angry and does not com
 const FLOOR = 6 // blocks up or down: more than that and it stands on another floor
 const level = (e, pos) => !e.pos || !pos || Math.abs(e.pos[1] - pos[1]) <= FLOOR
 const FURTHER = 16 // blocks: less is not worth looking again
-
-/** Eats and waits until she is fit for a fight. Fails when that does not happen: another fight would kill her. */
-async function rest(c, { item, got, attacked = async () => null }) {
-  const until = Date.now() + (c.restMs ?? REST_SEC * 1000)
-  for (let ate = false, told = false; ;) {
-    const now = await c.state()
-    if (!(now?.hp < FIT) || await attacked(now)) return
-    if (!told) c.tell('我先補一下血再打')
-    told = true
-    if (Date.now() > until) throw fail('TOO_WEAK', { item, gained: await got(), hp: Math.round(now.hp) })
-    if (!ate && now.food < 20) {
-      ate = true
-      await c.act('eat', {}).catch(e => { if (!(e instanceof ActionError)) throw e })
-    } else {
-      await new Promise(resolve => setTimeout(resolve, Math.min(1000, c.restMs ?? 1000)))
-      ate = now.food >= 18 // hungry again: healing takes food
-      c.ctx.check()
-    }
-  }
-}
 
 export function lootSkills({ walk, pickUp, obtain, travel }) {
   return {
@@ -105,14 +83,14 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
 
       /** Set to the one that is hitting her while she rests or walks away. It has to be fought, whatever stands around it. */
       let onHer = null
-      const underAttack = () => {
+      const underAttack = (near = CLOSE) => {
         let last = null
         return async ({ hp }) => {
           const hit = last !== null && hp < last - BLOW
           last = hp
           if (!hit) return null
           const r = await c.ctx.bridge.look('/entities?range=16')
-          const it = r?.ok && r.entities.filter(e => e.type === target && e.uuid && e.dist <= CLOSE).sort((a, b) => a.dist - b.dist)[0]
+          const it = r?.ok && r.entities.filter(e => e.type === target && e.uuid && e.dist <= near).sort((a, b) => a.dist - b.dist)[0]
           if (it) onHer = it.uuid
           return it ? 'attacked' : null
         }
@@ -138,6 +116,9 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
             p.crowd = one === false
             if (!one) throw fail('NO_TARGET', { target })
             from = (await c.state())?.pos?.map(Math.floor)
+          } else { // a skeleton hits from afar
+            await rest(c, { item, got, fit: FIT_ANY, attacked: underAttack(16) })
+            one = onHer ?? target
           }
           // Arrows never hit an enderman
           const { evidence } = await c.act('attack', { target: one, count: 1, ...(target === 'enderman' && { weapon: 'melee' }) }, { timeoutSec: FIGHT_SEC, brave: true, ...(one !== target && one !== onHer && { stopWhen: letGo(one) }) })
@@ -276,7 +257,7 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
       if (center) {
         p.stood = true
         await c.act('goto', { pos: center, range: 0 })
-        await rest(c, { item, got })
+        await rest(c, { item, got, patient: true })
         for (let done = false; ;) {
           try {
             await c.act('attack', { target, count: 1, weapon: 'melee', hold: true, waitSec: HOLD_SEC }, { timeoutSec: ONE_SEC, brave: true })
@@ -298,7 +279,7 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
           if (done && !(await angry(false, AROUND) && rounds++ < ROUNDS)) break // one may have turned on her while she picked up
           done = false
           await c.act('goto', { pos: center, range: 0 })
-          await rest(c, { item, got })
+          await rest(c, { item, got, patient: true })
         }
         await takeDown(c)
         if (await got() >= count) continue
