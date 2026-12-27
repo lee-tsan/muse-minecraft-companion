@@ -5,7 +5,7 @@ import { DIR_LABEL, clearAround, facingOf } from './chores.js'
 import { STRUCTURE_DIM, STRUCTURE_LABEL, splitReplant } from './life.js'
 import { KIND_LABEL, bestOfKind, ofKind, remedyText } from './gear.js'
 import { dist } from './memory.js'
-import { SMELT, countOf, gatherTarget, isEasy, itemLabel, planObtain, recipeOf } from './items.js'
+import { SMELT, countOf, findItems, gatherTarget, isEasy, itemLabel, planObtain, recipeOf } from './items.js'
 import { Guard, MARGIN } from './guard.js'
 import { isPerson, mayBeFight, mobLabel } from './mobs.js'
 import { cropLabel } from './crops.js'
@@ -18,6 +18,7 @@ import { PlanTask } from './planRunner.js'
 import { Secretary } from './secretary.js'
 import { buildingAround } from './building.js'
 import { SkillContext, describeCall, reportCall, runSkill } from './skills/index.js'
+import { subjectOf, unheardOf } from './subject.js'
 import { newId } from './tracer.js'
 import { Voice } from './voice.js'
 
@@ -203,6 +204,12 @@ export class Brain {
         this.#speak(l.out, l.to)
       }
     })
+  }
+
+  /** What came of a task. Only a line with one number, about something with a name, is safe to put in other words. */
+  #report(text, to) {
+    const plain = !text || (text.match(/\d+/g) ?? []).length > 1 || (/\d/.test(text) && !findItems(text).length)
+    return plain ? this.say(text, to) : this.sayFreely(text, to)
   }
 
   /** Says exactly this, now. What was still waiting for better words goes first, as it is. */
@@ -463,6 +470,11 @@ export class Brain {
     if (this.voice && SAID.test(said)) {
       await this.#recallTalk(ctx)
       return done('talk')
+    }
+    // A small model makes something up about what does not exist
+    if (this.voice && !this.mailbox.present() && unheardOf(said, this.#words())) {
+      await this.say(`「${subjectOf(said)}」我沒聽過，不敢亂說`, sender)
+      return done('unknown')
     }
     // Muse gives better advice, when it is there
     if (this.voice && !this.mailbox.present() && ADVICE.test(said) && /你覺得|怎麼辦|該|建議|我們|我家/.test(said) && !/^(你|多慧)?(在|要)/.test(said)) {
@@ -823,6 +835,11 @@ export class Brain {
     return same ? `${same}！` : this.#oneOf(GREETINGS)
   }
 
+  /** Names from this world: places, players and villagers. */
+  #words() {
+    return [...Object.keys(this.memory.world.waypoints), ...(this.players ?? []), ...(this.villagerNames?.values() ?? [])].filter(w => typeof w === 'string')
+  }
+
   /** Fixed first line without a voice, otherwise any but the last one used. */
   #oneOf(lines) {
     if (!this.voice) return lines[0]
@@ -1056,9 +1073,9 @@ export class Brain {
       const last = (task.calls?.length ?? 0) - 1
       const report = task.kind === 'plan' ? null : reportCall(task.calls[last], task.evidence[last])
       this.#diary(failed.length ? 'failed' : 'done', `${task.title}：${failed.length ? `有 ${failed.length} 步沒做成` : report ?? '完成'}`, task.requester)
-      if (task.kind === 'plan') return this.sayFreely(task.report(), task.requester)
+      if (task.kind === 'plan') return this.#report(task.report(), task.requester)
       const moved = ['come', 'follow', 'guard', 'go_waypoint'].includes(task.calls[last].cmd)
-      return this.sayFreely(report ?? (sec > 8 && !moved ? '好了' : null), task.requester)
+      return this.#report(report ?? (sec > 8 && !moved ? '好了' : null), task.requester)
     }
     this.memory.addResult(`${task.title}：失敗，${explain(err)}`)
     this.#diary('failed', `${task.title}：沒做成，${explain(err)}`, task.requester)
@@ -1072,10 +1089,10 @@ export class Brain {
     if (err.code === 'NO_PORTAL') return this.#offerPortal(task, err)
     if (err.code === 'NEEDS_CONFIRMATION' && (err.evidence?.built || err.evidence?.containers) && task.kind === 'calls') return this.#offerDig(task, err)
     if (err.code === 'PLAYER_OUT_OF_RANGE' && err.evidence?.dim) return this.say(`你在${DIM_LABEL[err.evidence.dim] ?? '別的世界'}，我過不去。你回來再叫我`, task.requester)
-    if (task.kind === 'plan') return this.sayFreely(task.report(err), task.requester)
+    if (task.kind === 'plan') return this.#report(task.report(err), task.requester)
     if (err.code === 'PLAYER_OUT_OF_RANGE') return this.#whereAreYou(task.requester)
     if (this.#offerToFetch(task, err)) return
-    this.sayFreely(task.calls.length > 1 ? `${describeCall(task.calls[task.index])}沒成功，${explain(err)}` : explain(err), task.requester)
+    this.#report(task.calls.length > 1 ? `${describeCall(task.calls[task.index])}沒成功，${explain(err)}` : explain(err), task.requester)
   }
 
   #askResume(task) {

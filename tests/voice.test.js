@@ -13,6 +13,7 @@ import { findItems, itemLabel, resolveItem } from '../orchestrator/items.js'
 import { FrontDesk } from '../orchestrator/l1Frontdesk.js'
 import { L2Mailbox } from '../orchestrator/l2Mailbox.js'
 import { Memory } from '../orchestrator/memory.js'
+import { unheardOf } from '../orchestrator/subject.js'
 import { Tracer } from '../orchestrator/tracer.js'
 import { grounded, keepsFacts, tidy } from '../orchestrator/voice.js'
 import { FakeBody } from './fakeBody.js'
@@ -256,4 +257,19 @@ test('a warning is said as it was written', async t => {
   await heard(/還缺木棍 2 個/)
   assert.deepEqual(body.said, ['我受傷還沒好，再打會死，先停下來', '還缺木棍 2 個'])
   assert.equal(asked.length, 0)
+})
+
+test('things nobody has heard of are not made up', async t => {
+  for (const s of ['月光礦在哪裡找', '哪裡找得到月光礦', '彩虹鎬怎麼做', '什麼是星塵錠', '怎麼做彩虹鎬']) assert.ok(unheardOf(s), s)
+  for (const s of ['鑽石在哪裡找', '哪裡找得到鑽石礦', '盾牌怎麼做', '村莊在哪裡找', '終界使者是什麼', '你怎麼做到的', '這個怎麼做', '你在哪', '今天好累喔', '礦坑在哪裡']) assert.ok(!unheardOf(s, ['礦坑']), s)
+  const { body, brain, heard } = await setup(t, { speak: () => ({ say: '在這裡，-6000, 201, -5990' }) })
+  brain.mailbox.present = () => false
+  body.chat('Player1', '多慧，月光礦在哪裡找')
+  await heard(/「月光礦」我沒聽過/)
+  assert.equal(body.said.length, 1)
+})
+
+test('a plan is not told as done', () => {
+  assert.ok(!keepsFacts('好，我去把倉庫分類好', '倉庫的箱子整齊起來囉'))
+  assert.ok(keepsFacts('好，我去弄 5 個火把給你', '5 個火把是吧，等我一下'))
 })

@@ -43,6 +43,8 @@ const ADVICE = /可以|建議|不如|或者|如果|找個|比較(好|方便|安�
 const LOOKS = /帥氣|漂亮|牆壁|牆面|屋頂|露台|陽台|窗戶|窗子|外觀|造型|配色|顏色|裝潢|擺設/g // she cannot see any of this
 const PROMISE = /我(這就|馬上|現在|等等|待會)?(就)?(來|去)?(幫你|替你)?(去)?(挖|砍|採|拿|蓋|做一|找找|打獵|釣)(?!了|過|到|完)/
 
+const DONE = /好了|好囉|好啦|完成|搞定|完了|起來(囉|了|啦)|(做|弄|放|挖|砍|找|整理|清)(好|完|到)/
+
 const clean = t => (typeof t === 'string' ? t.replace(/\s+/g, ' ').replace(/^[「"']+|[」"']+$/g, '').replace(/\p{Extended_Pictographic}/gu, '').replace(/妳/g, '你').trim() : '')
 
 /** Does `out` still say what `line` says? Numbers, items, names in 「」, a refusal and a question must survive. */
@@ -54,6 +56,7 @@ export function keepsFacts(line, out) {
   if (a.length !== b.length || a.some(i => !b.includes(i))) return false
   if ((line.match(/「[^」]+」/g) ?? []).some(q => !out.includes(q.slice(1, -1)))) return false
   if (NOT.test(line) !== NOT.test(out)) return false
+  if (/^好，/.test(line) && DONE.test(out)) return false // she is only about to start
   return /[？?]/.test(line) ? /[？?]|嗎|呢/.test(out) : true
 }
 
