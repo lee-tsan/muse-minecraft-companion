@@ -288,3 +288,41 @@ test('a low tunnel into the hall: she fights from there first, builds only when 
   assert.ok(from[2][0] > 112 && from[2][1] === 11, JSON.stringify(from))
   assert.equal(w.l.put.size, 0)
 })
+
+test('an angry one beside her roof: she fights on, and neither picks up nor takes it down before it is gone', async () => {
+  const w = hunter()
+  const act = w.c.act, log = []
+  const beside = [{ type: 'enderman', angry: true, pos: [102, 64, 100], dist: 1.7 }]
+  w.c.calmMs = 5000
+  w.c.act = async (cmd, a, o) => {
+    log.push(cmd)
+    const n = log.filter(x => x === 'attack').length
+    if (cmd === 'attack' && n === 2) { w.seen = beside; throw new ActionError({ code: 'CMD_TIMEOUT', action: 'retry', evidence: {} }) }
+    if (cmd === 'attack' && n === 3) w.seen = []
+    if (cmd === 'pickup' && n === 3 && !log.slice(0, -1).includes('turned')) { log.push('turned'); w.seen = beside } // another one, while she picks up the last pearl
+    else if (/pickup|dig_block/.test(cmd) && n) assert.ok(!w.seen?.length, log.join())
+    if (cmd === 'attack' && n === 4) w.seen = []
+    return act(cmd, a, o)
+  }
+  const t = Date.now()
+  assert.equal((await hunt(w, 2)).gained, 3)
+  assert.ok(Date.now() - t < 2500) // no waiting next to it
+  assert.equal(log.filter(x => x === 'attack').length, 4)
+  assert.equal(w.l.put.size, 0)
+})
+
+test('one that stays angry and never comes does not hold her for good', async () => {
+  const w = hunter()
+  const act = w.c.act
+  let n = 0
+  w.c.calmMs = 20
+  w.c.act = async (cmd, a, o) => {
+    if (cmd === 'explore') w.seen = [{ type: 'enderman', angry: true, pos: [100, 69, 103], dist: 6 }]
+    if (cmd === 'attack' && ++n) throw new ActionError({ code: 'CMD_TIMEOUT', action: 'retry', evidence: {} })
+    return act(cmd, a, o)
+  }
+  const e = await hunt(w, 1).then(() => null, x => x)
+  assert.equal(e.err.code, 'HUNT_SHORT')
+  assert.ok(n >= 4 && n <= 12, String(n))
+  assert.equal(w.l.put.size, 0)
+})

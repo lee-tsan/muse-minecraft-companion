@@ -41,6 +41,9 @@ const HOLD_SEC = 30
 const ONE_SEC = 90 // for one of them: an angry one that cannot get to her keeps the body waiting for good
 const CALM_SEC = 45 // they forget after 20 to 40 seconds
 const GATE = 40
+const BESIDE = 5 // she can hit it, or in a moment
+const AROUND = 16 // so near, an angry one has her as soon as she steps out
+const ROUNDS = 3 // of fighting on against one that stays angry and does not come
 const FLOOR = 6 // blocks up or down: more than that and it stands on another floor
 const level = (e, pos) => !e.pos || !pos || Math.abs(e.pos[1] - pos[1]) <= FLOOR
 const FURTHER = 16 // blocks: less is not worth looking again
@@ -239,10 +242,17 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
     p.placed ??= []
     c.saveProgress()
     const got = async () => Math.max(0, countOf((await c.state())?.inv, item) - p.had)
-    const angry = async (anywhere = false) => {
+    const angry = async (anywhere = false, within = Infinity) => {
       // An angry one was with her from 58 blocks away within five seconds
       const [r, now] = [await c.ctx.bridge.look('/entities?range=64'), await c.state()]
-      return !!r?.ok && r.entities.some(e => e.type === target && e.angry && (anywhere || level(e, now?.pos)))
+      return !!r?.ok && r.entities.some(e => e.type === target && e.angry && (e.dist ?? 0) <= within && (anywhere || level(e, now?.pos)))
+    }
+    // Waiting goes on only while none is close: standing idle next to one, she walks out to it in the end
+    const settle = (anywhere, sec) => calm(c, async () => await angry(anywhere) && !await angry(false, BESIDE), sec)
+    let rounds = 0
+    const besieged = async () => {
+      await settle(false)
+      return await angry(false, AROUND) && rounds++ < ROUNDS
     }
 
     // After a stop she goes on under the roof that is there: its stones are not in her bag, and out in the open she would die
@@ -267,26 +277,29 @@ export function lootSkills({ walk, pickUp, obtain, travel }) {
         p.stood = true
         await c.act('goto', { pos: center, range: 0 })
         await rest(c, { item, got })
-        for (;;) {
+        for (let done = false; ;) {
           try {
             await c.act('attack', { target, count: 1, weapon: 'melee', hold: true, waitSec: HOLD_SEC }, { timeoutSec: ONE_SEC, brave: true })
             p.killed++
             p.drops = true
+            rounds = 0
             c.saveProgress()
             if (await angry()) continue // out there it would have her
-            await calm(c, () => angry(true), 10) // one on another floor may still come down
-            // While she holds her place the body leaves the drops where they fall
-            await collect(c, center)
-            if (await got() >= count || p.killed >= MAX_KILLS) break
-            await c.act('goto', { pos: center, range: 0 })
-            await rest(c, { item, got })
+            await settle(true, 10) // one on another floor may still come down
+            if (await angry()) continue
           } catch (e) {
             if (!nothingHere(e)) throw e
-            await calm(c, angry) // under the roof they do not get her
-            break
+            if (await besieged()) continue // under the roof they do not get her
+            done = true
           }
+          // While she holds her place the body leaves the drops where they fall
+          if (p.drops) await collect(c, center)
+          if (await got() >= count || p.killed >= MAX_KILLS) done = true
+          if (done && !(await angry(false, AROUND) && rounds++ < ROUNDS)) break // one may have turned on her while she picked up
+          done = false
+          await c.act('goto', { pos: center, range: 0 })
+          await rest(c, { item, got })
         }
-        if (p.drops) await collect(c, center)
         await takeDown(c)
         if (await got() >= count) continue
       }
